@@ -203,6 +203,12 @@ export function llmsTxt(origin) {
 
 Documentação completa (CLI, integração no projeto, deps/wally, admin, FAQ): ${origin}/docs.md
 
+## CLI \`mdx\` (baixa direto para src/ do projeto)
+npm i -g ${origin}/cli/mdx-cli.tgz
+mdx login ${origin} --guest XXXX-XXXX     (ou: mdx login ${origin} <api-key>)
+mdx search --game last-train              mdx add Camera/shake --deps --wally
+mdx                                       (interface interativa no terminal)
+
 ## Endpoints
 - /ai/search?q=&kind=feature|lib&cat=&reuse=generic,adaptable&minq=3&tag=&game=<slug>&side=&limit=25&offset=0&full=1&format=json
 - /ai/catalog  (mesmos filtros, sem q; até 1000 linhas)
