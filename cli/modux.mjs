@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const CONFIG = path.join(os.homedir(), '.modux.json');
 const LOCK = 'modux.lock.json';
 const DOC_FILES = new Set(['feature.json', 'lib.json', 'README.md', 'LIBRARY.md']);
@@ -161,17 +161,76 @@ async function install(ref, flags, root, lock, seen = new Set()) {
 
   const deps = [...item.deps.features.map((d) => ['feature', d]), ...item.deps.libs.map((d) => ['lib', d])]
     .filter(([k, d]) => d && d !== 'Shared' && !(k === item.kind && d === item.name));
+  if (flags.wally) await addWally(item, root);
   if (!deps.length) return;
   if (flags.deps) {
     for (const [k, d] of deps) {
-      // Usa a variante do mesmo projeto.
-      try { await install(`${k}:${d}/${item.variant}`, { ...flags, v: undefined }, root, lock, seen); }
-      catch { console.log(c.yellow(`  dep ${k}:${d}`) + c.dim(` sem variante ${item.variant}: rode modux search ${d}`)); }
+      if (lock[`${k}:${d}`] || seen.has(`${k}:${d}`)) continue; // já instalada neste projeto
+      // Servidor escolhe: variante do mesmo jogo (origem, depois identicalIn), senão a recomendada (★).
+      try {
+        // Preferência: jogos da feature que o usuário pediu (raiz), depois os da dependência atual.
+        const games = [...new Set([...(flags._games || []), ...(item.games || [])])];
+        const q = new URLSearchParams({ kind: k, name: d, games: games.join(',') });
+        const { ref, why } = await send('GET', `/ai/pick?${q}`);
+        console.log(c.dim(`  dep ${k}:${d} -> ${ref.split(':')[1]} (${why})`));
+        await install(ref, { ...flags, v: undefined, _games: games }, root, lock, seen);
+      } catch (e) {
+        console.log(c.yellow(`  dep ${k}:${d}`) + c.dim(` não instalada: ${e.message}. Escolha com: modux add ${k}:${d}/<variante>`));
+      }
     }
   } else {
     const missing = deps.filter(([k, d]) => !lock[`${k}:${d}`] && !fs.existsSync(path.join(root, flags.dir || 'src', k === 'lib' ? 'Libs' : '', d))).map(([k, d]) => (k === 'lib' ? `lib:${d}` : d));
     if (missing.length) console.log(c.dim(`  depende de: ${missing.join(', ')} (use --deps para baixar junto)`));
   }
+}
+
+// --wally: adiciona ao wally.toml do projeto os packages de dependsOn.packages que faltam,
+// com as versões do wally.<jogo>.toml de origem (servido junto do Framework). Nunca sobrescreve.
+const WALLY_SECTIONS = ['dependencies', 'server-dependencies', 'dev-dependencies'];
+function parseWally(text) {
+  const entries = []; let section = null;
+  for (const ln of text.split(/\r?\n/)) {
+    const sec = ln.match(/^\s*\[([^\]]+)\]\s*$/);
+    if (sec) { section = sec[1].trim(); continue; }
+    const kv = ln.match(/^\s*([A-Za-z0-9_-]+)\s*=\s*"([^"]+)"/);
+    if (kv && WALLY_SECTIONS.includes(section)) entries.push({ section, key: kv[1], spec: kv[2] });
+  }
+  return entries;
+}
+let wallyAdded = 0;
+async function addWally(item, root) {
+  const pkgs = (item.deps?.packages || []).map((p) => String(p).split(/[\s(]/)[0].trim().toLowerCase()).filter(Boolean);
+  if (!pkgs.length) return;
+  const file = path.join(root, 'wally.toml');
+  if (!fs.existsSync(file)) { console.log(c.yellow('  wally') + c.dim(` sem wally.toml em ${root}; packages: ${pkgs.join(', ')}`)); return; }
+  let ref = null;
+  for (const g of item.games || []) {
+    try { ref = parseWally(await call(`/ai/wally/${g}`)); break; } catch {}
+  }
+  if (!ref) { console.log(c.yellow('  wally') + c.dim(` sem wally.toml de referência para ${item.name}; packages: ${pkgs.join(', ')}`)); return; }
+  let text = fs.readFileSync(file, 'utf8');
+  const have = parseWally(text);
+  const nameOf = (spec) => spec.split('@')[0].split('/').pop().toLowerCase();
+  for (const p of pkgs) {
+    if (have.some((e) => e.key.toLowerCase() === p || nameOf(e.spec) === p)) continue;
+    const src = ref.find((e) => e.key.toLowerCase() === p || nameOf(e.spec) === p);
+    if (!src) { console.log(c.yellow('  wally') + c.dim(` ${p}: não achei versão de referência, adicione à mão`)); continue; }
+    const line = `${src.key} = "${src.spec}"`;
+    const lines = text.split(/\r?\n/);
+    const head = lines.findIndex((l) => l.trim() === `[${src.section}]`);
+    if (head === -1) text = `${text.replace(/\s*$/, '')}\n\n[${src.section}]\n${line}\n`;
+    else {
+      let at = head + 1;
+      while (at < lines.length && !/^\s*\[/.test(lines[at])) at++;
+      while (at > head + 1 && !lines[at - 1].trim()) at--;
+      lines.splice(at, 0, line);
+      text = lines.join('\n');
+    }
+    have.push({ section: src.section, key: src.key, spec: src.spec });
+    wallyAdded++;
+    console.log(`${c.green('wally  ')} ${line} ${c.dim(`[${src.section}]`)}`);
+  }
+  fs.writeFileSync(file, text);
 }
 
 // Envia uma pasta/arquivo local como feature nova ou nova versão.
@@ -275,11 +334,12 @@ const HELP = `${c.bold('modux')} ${VERSION} — Modux Library CLI
   modux games                      lista os jogos de origem (use em --game)
   modux info <ref>                 metadata, deps, API e arquivos
   modux add <ref...> [opções]      baixa para src/<Nome> (libs em src/Libs)
-      --deps        baixa também as dependências (mesma variante)
+      --deps        baixa também as dependências (variante do mesmo jogo, senão a ★)
       --force, -f   sobrescreve pasta existente
       --dir <pasta> pasta base (padrão: src)
       -v <n>        versão específica
       --docs        inclui feature.json/README.md
+      --wally       adiciona ao wally.toml os packages que faltam (versões do jogo de origem)
   modux update [Nome...]           atualiza o que está no ${LOCK}
   modux list                       lista o que foi instalado neste projeto
   modux remove <Nome>              apaga os arquivos instalados de uma feature
@@ -342,6 +402,7 @@ async function main() {
         try { await install(ref, flags, root, lock); } catch (e) { failed++; console.error(c.red(`falhou  ${ref}: `) + e.message); }
       }
       writeLock(root, lock);
+      if (wallyAdded) console.log(c.dim(`  wally.toml atualizado (${wallyAdded}). Rode: wally install`));
       if (failed) process.exitCode = 1;
       break;
     }

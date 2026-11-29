@@ -49,8 +49,13 @@ app.get('/llms.txt', (req, res) => {
   res.set('Cache-Control', 'public, max-age=3600');
   res.type('text/plain').send(llmsTxt(origin(req)));
 });
+// Documentação (mesmo conteúdo da página #/docs), pública como o llms.txt.
+app.get('/docs.md', (_req, res) => {
+  res.set('Cache-Control', 'public, max-age=600');
+  res.type('text/plain; charset=utf-8').sendFile(path.join(config.root, 'public', 'docs.md'));
+});
 app.get('/robots.txt', (req, res) => res.type('text/plain').send(
-  `User-agent: *\nAllow: /llms.txt\nAllow: /robots.txt\nDisallow: /\n\n# Guia para IAs: ${origin(req)}/llms.txt\n`,
+  `User-agent: *\nAllow: /llms.txt\nAllow: /docs.md\nAllow: /robots.txt\nDisallow: /\n\n# Guia para IAs: ${origin(req)}/llms.txt\n`,
 ));
 // CLI: público (não contém segredo; a key fica só na máquina de quem usa).
 app.get('/cli/modux-cli.tgz', (_req, res) => res.type('application/gzip').send(cliTarball()));

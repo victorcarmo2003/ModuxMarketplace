@@ -140,9 +140,40 @@ ai.get('/pull/*ref', requireRead, withItem((_req, res, i, v) => {
   bumpDownloads(i.id);
   res.json({
     id: i.id, kind: i.kind, name: i.name, variant: i.variant, version: v, latest: i.version,
-    sourcePath: i.sourcePath, deps: i.deps, files,
+    sourcePath: i.sourcePath, deps: i.deps, games: i.games || [], recommended: Boolean(i.recommended), files,
   });
 }));
+
+// Escolhe a variante de uma dependência: a do mesmo jogo (origem antes de identicalIn), senão a recomendada,
+// senão a única. Usado por `modux add --deps`.  /ai/pick?kind=feature&name=Profile&games=sell-hotdogs,taskforce
+ai.get('/pick', requireRead, (req, res) => {
+  const kind = String(req.query.kind || 'feature');
+  const name = String(req.query.name || '').toLowerCase();
+  const games = String(req.query.games || '').split(',').map((g) => g.trim()).filter(Boolean);
+  const cands = allItems(req).filter((i) => i.kind === kind && i.name.toLowerCase() === name);
+  if (!cands.length) return res.status(404).json({ error: `${kind}:${req.query.name} não existe` });
+  const pick = (item, why) => res.json({ ref: `${item.kind}:${item.name}/${item.variant}`, why });
+  for (const g of games) {
+    const origin = cands.find((i) => i.games?.[0] === g);
+    if (origin) return pick(origin, `mesmo jogo (${g})`);
+    const ident = cands.find((i) => i.games?.includes(g));
+    if (ident) return pick(ident, `idêntica no jogo ${g}`);
+  }
+  const rec = cands.filter((i) => i.recommended);
+  if (rec.length === 1) return pick(rec[0], 'recomendada');
+  if (cands.length === 1) return pick(cands[0], 'única variante');
+  res.status(300).json({ error: 'ambígua', candidates: cands.map((i) => ({ id: i.id, kind: i.kind, ref: `${i.name}/${i.variant}${i.recommended ? '*' : ''}` })) });
+});
+
+// wally.<jogo>.toml de referência (vem junto do item Framework Modux). Usado por `modux add --wally`.
+ai.get('/wally/:game', requireRead, (req, res) => {
+  const game = String(req.params.game || '');
+  if (!/^[a-z0-9-]{1,60}$/.test(game)) return res.status(400).type('text/plain').send('jogo inválido\n');
+  const fw = allItems(req).find((i) => i.kind === 'framework');
+  const p = fw && safeFile(fw.id, fw.version, `wally/wally.${game}.toml`);
+  if (!p) return res.status(404).type('text/plain').send(`sem wally.${game}.toml\n`);
+  res.type('text/plain').sendFile(p);
+});
 
 export function llmsTxt(origin) {
   return `# Modux Library
@@ -156,6 +187,8 @@ export function llmsTxt(origin) {
 2. GET ${origin}/ai/item/<ref>                 -> metadata completa: deps, API pública, módulos, lista de arquivos
 3. GET ${origin}/ai/file/<ref>?path=<arquivo>  -> um arquivo
    GET ${origin}/ai/bundle/<ref>?side=server   -> todo o código .luau concatenado (caro: use só se precisar)
+
+Documentação completa (CLI, integração no projeto, deps/wally, admin, FAQ): ${origin}/docs.md
 
 ## Endpoints
 - /ai/search?q=&kind=feature|lib&cat=&reuse=generic,adaptable&minq=3&tag=&game=<slug>&side=&limit=25&offset=0&full=1&format=json

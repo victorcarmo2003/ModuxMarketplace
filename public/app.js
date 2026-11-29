@@ -32,6 +32,7 @@ const ICON = {
   filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
   key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3m-3 3 3 3m-6 0 2 2"/>',
   terminal: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7"/><path d="M12 17h.01"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
 };
 
@@ -108,6 +109,7 @@ function render() {
   $app.replaceChildren(topbar(r));
   if (r.page === 'item') renderItem(r.id, r.tab || 'overview');
   else if (r.page === 'keys') renderKeys();
+  else if (r.page === 'docs') renderDocs(r.id);
   else if (r.page === 'game') { state.f.game = new Set([decodeURIComponent(r.id || '')]); renderHome(); }
   else renderHome();
 }
@@ -170,6 +172,7 @@ function topbar(r) {
     h('div', { class: 'spacer' }),
     h('button', { class: 'btn', onclick: () => openCli(), title: 'Baixar o CLI' }, svg(ICON.terminal), h('span', { class: 'hide-sm' }, 'CLI')),
     state.me.role === 'admin' && h('button', { class: 'btn primary', onclick: () => openUpload() }, svg(ICON.upload), h('span', { class: 'hide-sm' }, 'Enviar')),
+    h('a', { class: 'btn ghost', href: '#/docs', title: 'Ajuda e documentação', 'aria-label': 'Ajuda' }, svg(ICON.help)),
     h('a', { class: 'btn ghost hide-sm', href: '#/keys', title: 'API para IA' }, svg(ICON.key)),
     isGuest() && h('a', { class: 'btn ghost sm', href: '#/login' }, 'Admin'),
     h('span', { class: 'user' }, isGuest() ? 'convidado' : state.me.username),
@@ -622,6 +625,46 @@ function openEdit(it) {
           await loadItems(); render(); toast('Salvo');
         },
       }, 'Salvar')));
+}
+
+// ---------- Docs ----------
+// Fonte única: /docs.md (também servido em texto para IAs). Seções "## Título {#id}"; "<!-- admin -->" = só admin.
+let docsCache = null;
+async function renderDocs(anchor) {
+  const main = h('main', { class: 'main docs' }, h('p', { class: 'muted' }, 'Carregando…'));
+  $app.append(main);
+  if (!docsCache) docsCache = await (await fetch('/docs.md')).text();
+  const [intro, ...parts] = docsCache.replace(/\r\n/g, '\n').split(/\n(?=## )/);
+  const isAdmin = state.me.role === 'admin';
+  const sections = parts.map((p) => {
+    const [head, ...body] = p.split('\n');
+    const m = head.match(/^##\s+(.*?)\s*(?:\{#([\w-]+)\})?\s*$/);
+    const text = body.join('\n');
+    return { title: m[1], id: m[2] || m[1].toLowerCase().replace(/[^a-z0-9]+/g, '-'), text, admin: text.includes('<!-- admin -->') };
+  }).filter((x) => isAdmin || !x.admin);
+
+  const fixLinks = (el) => {
+    el.querySelectorAll('a[href^="#"]').forEach((a) => { const id = a.getAttribute('href').slice(1); if (!id.startsWith('/')) a.setAttribute('href', `#/docs/${id}`); });
+    el.querySelectorAll('pre code').forEach((c) => { if (window.hljs) window.hljs.highlightElement(c); });
+    return el;
+  };
+  const blocks = sections.map((x) => h('section', { class: 'box doc-sec', id: `doc-${x.id}` }, fixLinks(md(`## ${x.title}\n${x.text}`))));
+  const empty = h('p', { class: 'muted', hidden: true }, 'Nada encontrado nesta página.');
+  const q = h('input', {
+    class: 'input', type: 'search', placeholder: 'Buscar na documentação…', 'aria-label': 'Buscar na documentação',
+    oninput: () => {
+      const t = q.value.trim().toLowerCase();
+      let shown = 0;
+      sections.forEach((x, i) => { const hit = !t || (x.title + ' ' + x.text).toLowerCase().includes(t); blocks[i].hidden = !hit; if (hit) shown++; });
+      empty.hidden = shown > 0;
+    },
+  });
+  const toc = h('nav', { class: 'doc-toc' }, q,
+    sections.map((x) => h('a', { href: `#/docs/${x.id}`, class: anchor === x.id ? 'on' : '' }, x.title)),
+    h('a', { href: '/docs.md', target: '_blank', class: 'faint' }, 'Versão em texto (/docs.md)'));
+  setKids(main, h('div', { class: 'doc-layout' }, toc, h('div', { class: 'doc-body' }, fixLinks(md(intro)), blocks, empty)));
+  if (anchor) document.getElementById(`doc-${anchor}`)?.scrollIntoView({ block: 'start' });
+  else window.scrollTo(0, 0);
 }
 
 // ---------- API keys ----------

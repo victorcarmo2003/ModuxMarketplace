@@ -260,3 +260,20 @@ kbd {
 .game-admin { margin-top: 10px; }
 .game-chip { color: var(--info); }
 @media (max-width: 560px) { .game-hero { flex-direction: column; align-items: flex-start; } .games-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); } }
+
+/* ---------- Docs ---------- */
+.docs { max-width: 1200px; }
+.doc-layout { display: grid; grid-template-columns: 230px 1fr; gap: 24px; align-items: start; }
+.doc-toc { position: sticky; top: 80px; display: grid; gap: 2px; }
+.doc-toc .input { margin-bottom: 10px; }
+.doc-toc a { padding: 6px 10px; border-radius: 6px; color: var(--muted); font-size: 13px; }
+.doc-toc a:hover, .doc-toc a.on { background: var(--panel-2); color: var(--text); }
+.doc-toc a.faint { margin-top: 10px; font-size: 12px; }
+.doc-body { min-width: 0; display: grid; gap: 12px; }
+.doc-body > .md { padding: 4px 2px 8px; }
+.doc-body > .md h1 { font-size: 26px; letter-spacing: -.02em; }
+.doc-sec { scroll-margin-top: 80px; }
+.doc-sec .md table { width: 100%; font-size: 13px; }
+.doc-sec .md th { text-align: left; color: var(--faint); font-weight: 600; }
+.doc-sec .md td code, .doc-sec .md li code { white-space: normal; }
+@media (max-width: 860px) { .doc-layout { grid-template-columns: 1fr; } .doc-toc { position: static; } }
