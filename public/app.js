@@ -63,6 +63,8 @@ const REUSE = { generic: ['G', 'genérico'], adaptable: ['A', 'adaptável'], 'ga
 const reuseChip = (r) => h('span', { class: `chip ${REUSE[r]?.[0] || ''}`, title: 'Reusabilidade' }, REUSE[r]?.[1] || r);
 const dots = (q) => h('span', { class: 'dots', title: `Qualidade ${q || 0}/5` }, [1, 2, 3, 4, 5].map((i) => h('i', { class: i <= q ? 'on' : '' })));
 const md = (src) => h('div', { class: 'md', html: DOMPurify.sanitize(marked.parse(src || '')) });
+// replaceChildren que ignora false/null/undefined (evita "false"/"null" escritos na tela).
+const setKids = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
 
 // ---------- estado ----------
 const LS = 'mx.prefs';
@@ -73,7 +75,8 @@ const state = {
   me: undefined,
   items: [],
   q: '',
-  f: { kind: '', cat: new Set(), reuse: new Set(), project: new Set(), tag: new Set(), side: new Set(), minq: 0 },
+  f: { kind: '', cat: new Set(), reuse: new Set(), game: new Set(), tag: new Set(), side: new Set(), minq: 0 },
+  games: [],
   sort: prefs.sort || 'relevance',
   view: prefs.view || 'grid',
   expanded: new Set(),
@@ -91,7 +94,11 @@ async function boot() {
   if (state.me) await loadItems();
   render();
 }
-async function loadItems() { state.items = await api('/api/items'); }
+async function loadItems() {
+  [state.items, state.games] = await Promise.all([api('/api/items'), api('/api/games')]);
+}
+const gameName = (slug) => state.games.find((g) => g.slug === slug)?.name || slug;
+const thumbUrl = (slug) => `/api/games/${encodeURIComponent(slug)}/thumb`;
 
 const isGuest = () => state.me?.role === 'guest';
 
@@ -101,6 +108,7 @@ function render() {
   $app.replaceChildren(topbar(r));
   if (r.page === 'item') renderItem(r.id, r.tab || 'overview');
   else if (r.page === 'keys') renderKeys();
+  else if (r.page === 'game') { state.f.game = new Set([decodeURIComponent(r.id || '')]); renderHome(); }
   else renderHome();
 }
 
@@ -177,8 +185,8 @@ document.addEventListener('keydown', (e) => {
 function query() {
   const f = state.f;
   let list = filterItems(state.items, {
-    kind: f.kind, cat: [...f.cat].join(','), reuse: [...f.reuse].join(','), project: [...f.project].join(','),
-    tag: [...f.tag].join(','), side: [...f.side].join(','), minq: f.minq,
+    kind: f.kind, cat: [...f.cat].join(','), reuse: [...f.reuse].join(','),
+    tag: [...f.tag].join(','), side: [...f.side].join(','), game: [...f.game].join(','), minq: f.minq,
   });
   list = search(list, state.q);
   const by = {
@@ -229,7 +237,7 @@ function renderHome() {
     facet('Reusabilidade', 'reuse', counts(all, (i) => i.reusability), (v) => REUSE[v]?.[1] || v),
     facet('Lado', 'side', counts(all, (i) => i.sides)),
     facet('Tags', 'tag', counts(all, (i) => i.tags)),
-    facet('Projeto', 'project', counts(all, (i) => i.project)),
+    facet('Jogo', 'game', counts(all, (i) => i.games), gameName),
   );
   const main = h('main', { class: 'main' }, h('div', { id: 'results' }));
   const shell = h('div', { class: 'shell' }, side, main);
@@ -246,17 +254,22 @@ function renderResults() {
   const active = [
     ...[...f.cat].map((v) => ['cat', v, v]), ...[...f.reuse].map((v) => ['reuse', v, REUSE[v]?.[1] || v]),
     ...[...f.side].map((v) => ['side', v, v]), ...[...f.tag].map((v) => ['tag', v, '#' + v]),
-    ...[...f.project].map((v) => ['project', v, v]),
+    ...[...f.game].map((v) => ['game', v, gameName(v)]),
   ];
   const sel = h('select', { 'aria-label': 'Ordenar', onchange: (e) => { state.sort = prefs.sort = e.target.value; savePrefs(); renderResults(); } },
     [['relevance', 'Relevância'], ['name', 'Nome'], ['quality', 'Qualidade'], ['updated', 'Atualizados'], ['lines', 'Tamanho'], ['downloads', 'Downloads']]
       .map(([v, l]) => h('option', { value: v, selected: state.sort === v }, l)));
   const viewBtn = (v, icon) => h('button', { class: `btn ghost sm ${state.view === v ? 'on' : ''}`, 'aria-label': v, style: state.view === v ? 'color:var(--text)' : '', onclick: () => { state.view = prefs.view = v; savePrefs(); renderResults(); } }, svg(icon, 15));
   const MAX = 300;
-  box.replaceChildren(
+  const r = route();
+  const oneGame = f.game.size === 1 ? state.games.find((g) => g.slug === [...f.game][0]) : null;
+  const pristine = !state.q && !f.kind && !f.minq && ['cat', 'reuse', 'game', 'tag', 'side'].every((k) => !f[k].size);
+  box.replaceChildren(...[
+    oneGame ? gameHeader(oneGame) : null,
+    pristine && r.page === 'home' && state.games.length ? gamesGrid() : null,
     h('div', { class: 'bar' },
       h('span', { class: 'count' }, h('b', {}, list.length), ` de ${state.items.length}`),
-      h('div', { class: 'active-filters' }, active.map(([k, v, l]) => h('span', { class: 'chip', title: 'remover', onclick: () => { f[k].delete(v); renderHome(); } }, l, ' ×'))),
+      h('div', { class: 'active-filters' }, active.map(([k, v, l]) => h('span', { class: 'chip', title: 'remover', onclick: () => { f[k].delete(v); if (k === 'game' && route().page === 'game') location.hash = '#/'; else renderHome(); } }, l, ' ×'))),
       h('div', { class: 'spacer', style: 'flex:1' }),
       sel, viewBtn('grid', ICON.grid), viewBtn('list', ICON.list)),
     !list.length ? h('div', { class: 'empty' }, state.items.length ? 'Nada encontrado com esses filtros.' : 'Biblioteca vazia. Envie a primeira feature.')
@@ -264,8 +277,60 @@ function renderResults() {
         ? h('div', { class: 'list' }, list.slice(0, MAX).map(row))
         : h('div', { class: 'grid' }, list.slice(0, MAX).map(card)),
     list.length > MAX && h('p', { class: 'muted', style: 'text-align:center;margin-top:16px' }, `Mostrando ${MAX}. Refine a busca para ver o resto.`),
-  );
+  ].filter((x) => x instanceof Node));
 }
+
+// Grade de jogos (home sem filtros) e cabeçalho da página do jogo.
+function gamesGrid() {
+  return h('section', { class: 'games' },
+    h('div', { class: 'games-head' }, h('h2', {}, 'Jogos'), h('span', { class: 'muted' }, `${state.games.length} jogos de origem`)),
+    h('div', { class: 'games-grid' }, state.games.map((g) => h('a', { class: 'game', href: `#/game/${g.slug}`, title: g.name },
+      h('img', { src: thumbUrl(g.slug), alt: '', loading: 'lazy', width: 96, height: 96 }),
+      h('b', {}, g.name), h('span', {}, `${g.features} features · ${g.variants} variantes`)))));
+}
+
+function gameHeader(g) {
+  const isAdmin = state.me.role === 'admin';
+  return h('section', { class: 'game-hero' },
+    h('img', { src: thumbUrl(g.slug) + '?t=' + Date.now(), alt: '', width: 112, height: 112 }),
+    h('div', {},
+      h('div', { class: 'crumbs', style: 'margin:0 0 4px' }, h('a', { href: '#/' }, 'Biblioteca'), ' / Jogos'),
+      h('h1', {}, g.name),
+      h('p', { class: 'muted', style: 'margin:4px 0 0' }, `${g.features} features e ${g.variants} variantes vieram deste jogo (${g.origin} originais, o resto idêntico em outros projetos).`),
+      isAdmin && h('div', { class: 'game-admin' },
+        h('button', { class: 'btn sm', onclick: () => openGameEdit(g) }, 'Thumbnail / universeId'))));
+}
+
+function openGameEdit(g) {
+  const uni = h('input', { class: 'input', placeholder: 'ex.: 10773568936', value: g.universeId || '', inputmode: 'numeric' });
+  const name = h('input', { class: 'input', value: g.name });
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp' });
+  const msg = h('div', { class: 'muted', style: 'font-size:13px' });
+  modal(h('h2', {}, `Jogo: ${g.name}`),
+    h('label', { class: 'field' }, 'Nome', name),
+    h('label', { class: 'field' }, 'Universe ID (baixa o ícone do Roblox)', uni),
+    h('label', { class: 'field' }, 'Ou envie uma imagem (png/jpg/webp, até 5 MB)', file),
+    msg,
+    h('div', { class: 'btns' },
+      h('button', { class: 'btn ghost', onclick: () => document.querySelector('.modal-bg')?.remove() }, 'Fechar'),
+      h('button', {
+        class: 'btn primary', onclick: async () => {
+          msg.textContent = 'Salvando…';
+          try {
+            const r = await api(`/api/games/${g.slug}`, { method: 'PATCH', body: { name: name.value, universeId: uni.value } });
+            if (file.files[0]) { const fd = new FormData(); fd.append('image', file.files[0]); await api(`/api/games/${g.slug}/thumb`, { method: 'POST', body: fd }); }
+            if (r.thumbError && !file.files[0]) { msg.textContent = 'Salvo, mas o ícone falhou: ' + r.thumbError; return; }
+            document.querySelector('.modal-bg')?.remove();
+            await loadItems(); render(); toast('Jogo atualizado');
+          } catch (e) { msg.textContent = e.message; }
+        },
+      }, 'Salvar')));
+}
+
+const gameChips = (i, max = 2) => {
+  const gs = i.games || [];
+  return [gs.slice(0, max).map((g) => h('span', { class: 'chip game-chip', title: 'Jogo' }, gameName(g))), gs.length > max ? h('span', { class: 'chip', title: gs.slice(max).map(gameName).join(', ') }, `+${gs.length - max}`) : null];
+};
 
 function card(i) {
   return h('a', { class: 'card', href: `#/item/${i.id}` },
@@ -275,6 +340,7 @@ function card(i) {
     h('div', { class: 'variant' }, i.recommended && h('span', { title: i.reason || 'Variante recomendada', style: 'color:var(--warn)' }, '★ '), i.variant),
     h('p', {}, i.summary || h('span', { class: 'faint' }, 'Sem descrição')),
     h('div', { class: 'meta' }, i.visibility === 'private' && h('span', { class: 'chip S', title: 'Só admin e API keys veem' }, 'privado'), h('span', { class: 'chip' }, i.category), reuseChip(i.reusability), i.tags.slice(0, 3).map((t) => h('span', { class: 'chip accent' }, t))),
+    h('div', { class: 'meta' }, gameChips(i)),
     h('div', { class: 'foot' }, h('span', {}, `${i.sides.join(' · ') || '—'}`), h('span', {}, `${fmtNum(i.lines)} linhas · v${i.version}`)));
 }
 function row(i) {
@@ -291,14 +357,14 @@ async function renderItem(id, tab) {
   const main = h('main', { class: 'main detail' }, h('p', { class: 'muted' }, 'Carregando…'));
   $app.append(main);
   let it;
-  try { it = await api(`/api/items/${id}`); } catch (e) { main.replaceChildren(h('div', { class: 'empty' }, e.message)); return; }
+  try { it = await api(`/api/items/${id}`); } catch (e) { setKids(main, h('div', { class: 'empty' }, e.message)); return; }
   const isAdmin = state.me.role === 'admin';
   const docs = Object.values(it.docs);
   const ref = `${it.name}/${it.variant}`;
   const cmd = `modux add ${ref}`;
   const tabs = [['overview', 'Visão geral'], ['files', 'Arquivos', it.files], ['versions', 'Versões', it.versions.length], ['ai', 'Para IA']];
   const body = h('div');
-  main.replaceChildren(
+  setKids(main, 
     h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Biblioteca'), ' / ', it.kind === 'lib' ? 'Libs' : 'Features', ' / ', it.name),
     h('div', { class: 'dhead' },
       h('div', {},
@@ -354,9 +420,11 @@ async function renderItem(id, tab) {
   };
   const right = h('div', {},
     h('div', { class: 'box' }, h('h4', {}, 'Detalhes'), kvList([
-      ['Projeto', it.project], ['Também em', it.identicalIn], ['Origem', it.sourcePath], ['Lados', it.sides], ['Arquivos', String(it.files)],
+      ['Projeto', it.project], ['Origem', it.sourcePath], ['Lados', it.sides], ['Arquivos', String(it.files)],
       ['Linhas', fmtNum(it.lines)], ['Versão', `v${it.version}`], ['Atualizado', fmtDate(it.updatedAt)], ['Downloads', String(it.downloads)],
     ])),
+    (it.games || []).length && h('div', { class: 'box links' }, h('h4', {}, `Jogos (${it.games.length})`),
+      it.games.map((g) => h('a', { href: `#/game/${g}` }, gameName(g), g === (it.games[0]) ? h('span', { class: 'faint' }, ' · origem') : null))),
     (d.features.length || d.libs.length || d.packages.length) && h('div', { class: 'box' }, h('h4', {}, 'Depende de'),
       h('dl', { class: 'kv' },
         d.features.length && [h('dt', {}, 'Features'), h('dd', {}, d.features.flatMap((n, k) => [k ? ', ' : '', featLink(n)]))],
@@ -567,7 +635,7 @@ async function renderKeys() {
   const writeIn = h('input', { type: 'checkbox' });
   const created = h('div');
   const base = location.origin;
-  main.replaceChildren(
+  setKids(main, 
     h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Biblioteca'), ' / API para IA'),
     h('div', { class: 'dhead' }, h('div', {}, h('h1', {}, 'API para IA'),
       h('p', { class: 'lead' }, 'Respostas em texto plano, uma linha por item, para gastar o mínimo de tokens. Aponte seu agente para ', h('a', { href: '/llms.txt', target: '_blank', style: 'color:var(--accent)' }, '/llms.txt'), '.'))),
@@ -594,7 +662,7 @@ async function renderKeys() {
     list ||= await api('/api/keys');
     const box = document.getElementById('keylist');
     if (!box) return;
-    box.replaceChildren(h('h4', {}, 'Keys ativas'), !list.length ? h('p', { class: 'muted' }, 'Nenhuma.')
+    setKids(box, h('h4', {}, 'Keys ativas'), !list.length ? h('p', { class: 'muted' }, 'Nenhuma.')
       : h('div', { class: 'versions' }, list.map((k) => h('div', { class: 'version' },
         h('div', {}, h('b', {}, k.name), ' ', h('span', { class: 'mono faint' }, k.prefix + '…'), ' ',
           h('span', { class: `chip ${k.scope === 'write' ? 'S' : ''}` }, k.scope === 'write' ? 'escrita' : 'leitura'),

@@ -6,6 +6,7 @@ import cookieParser from 'cookie-parser';
 import multer from 'multer';
 import { config, tmpDir } from './config.js';
 import { checkPassword, issueToken, currentPassword, GUEST_COOKIE } from './guest.js';
+import { gameList, thumbPath, setGame, saveThumb, fetchRobloxIcon, PLACEHOLDER_SVG } from './games.js';
 import { db } from './db.js';
 import {
   identify, requireRead, requireAdmin, requireWrite, actorName, csrf, login, logout, setSessionCookie, loginLimiter, createApiKey,
@@ -43,8 +44,14 @@ const origin = (req) => {
 };
 
 // ---------- Público ----------
-app.get('/llms.txt', requireRead, (req, res) => res.type('text/plain').send(llmsTxt(origin(req))));
-app.get('/robots.txt', (_req, res) => res.type('text/plain').send('User-agent: *\nDisallow: /\n'));
+// /llms.txt é público de propósito (descoberta por IAs/SEO): só documenta a API, não expõe o catálogo.
+app.get('/llms.txt', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=3600');
+  res.type('text/plain').send(llmsTxt(origin(req)));
+});
+app.get('/robots.txt', (req, res) => res.type('text/plain').send(
+  `User-agent: *\nAllow: /llms.txt\nAllow: /robots.txt\nDisallow: /\n\n# Guia para IAs: ${origin(req)}/llms.txt\n`,
+));
 // CLI: público (não contém segredo; a key fica só na máquina de quem usa).
 app.get('/cli/modux-cli.tgz', (_req, res) => res.type('application/gzip').send(cliTarball()));
 app.get('/cli/modux.mjs', (_req, res) => {
@@ -188,6 +195,49 @@ app.post('/api/upload', requireWrite, upload.any(), (req, res) => {
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
+});
+
+// ---------- Jogos ----------
+const gameSlugOk = (s) => /^[a-z0-9-]{1,60}$/.test(String(s || ''));
+app.get('/api/games', requireRead, (req, res) => res.json(gameList(allItems(req))));
+
+// Thumbnail guardada no servidor (sem hotlink); sem imagem, placeholder com as iniciais.
+app.get('/api/games/:slug/thumb', requireRead, (req, res) => {
+  if (!gameSlugOk(req.params.slug)) return res.status(404).end();
+  const p = thumbPath(req.params.slug);
+  res.set('Cache-Control', 'private, max-age=86400');
+  if (p) return res.sendFile(p);
+  const g = gameList(allItems(req)).find((x) => x.slug === req.params.slug);
+  res.type('image/svg+xml').send(PLACEHOLDER_SVG(g?.name || req.params.slug));
+});
+
+// Admin: nome e universeId do jogo; com universeId baixa o ícone do Roblox na hora.
+app.patch('/api/games/:slug', requireWrite, async (req, res) => {
+  const slug = req.params.slug;
+  if (!gameSlugOk(slug)) return res.status(400).json({ error: 'slug inválido' });
+  const { name, universeId } = req.body || {};
+  const patch = {};
+  if (name) patch.name = String(name).slice(0, 80);
+  if (universeId !== undefined) patch.universeId = String(universeId).replace(/\D/g, '') || null;
+  setGame(slug, patch);
+  let thumbError = null;
+  if (patch.universeId) {
+    try { await fetchRobloxIcon(slug, patch.universeId); } catch (e) { thumbError = e.message; }
+  }
+  res.json({ ok: true, thumbError });
+});
+
+// Admin: upload manual da thumbnail (png/jpg/webp, até 5 MB).
+const imgUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5e6, files: 1 } });
+app.post('/api/games/:slug/thumb', requireWrite, imgUpload.single('image'), (req, res) => {
+  const slug = req.params.slug;
+  if (!gameSlugOk(slug) || !req.file) return res.status(400).json({ error: 'envie uma imagem' });
+  const b = req.file.buffer;
+  const ext = b[0] === 0x89 && b[1] === 0x50 ? 'png' : b[0] === 0xff && b[1] === 0xd8 ? 'jpg'
+    : b.slice(0, 4).toString() === 'RIFF' && b.slice(8, 12).toString() === 'WEBP' ? 'webp' : null;
+  if (!ext) return res.status(400).json({ error: 'formato aceito: png, jpg ou webp' });
+  saveThumb(slug, b, ext);
+  res.json({ ok: true });
 });
 
 // Resolve uma ref (id, Nome/variante, lib:Nome/variante) para o item completo + versões. Usado pelo CLI.

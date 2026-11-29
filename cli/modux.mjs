@@ -271,7 +271,8 @@ const HELP = `${c.bold('modux')} ${VERSION} — Modux Library CLI
 
   modux login <url> --guest <senha> convidado: senha da semana (vale 7 dias, só leitura)
   modux login <url> <api-key>      com API key (de escrita para push/edit/delete)
-  modux search <termos> [--kind feature|lib] [--cat camera] [--minq 3] [--limit 20]
+  modux search <termos> [--kind feature|lib] [--cat camera] [--game sell-hotdogs] [--minq 3]
+  modux games                      lista os jogos de origem (use em --game)
   modux info <ref>                 metadata, deps, API e arquivos
   modux add <ref...> [opções]      baixa para src/<Nome> (libs em src/Libs)
       --deps        baixa também as dependências (mesma variante)
@@ -324,7 +325,7 @@ async function main() {
     }
     case 'search': case 's': {
       const p = new URLSearchParams({ q: args.join(' '), limit: flags.limit || '20' });
-      for (const k of ['kind', 'cat', 'minq', 'reuse']) if (flags[k]) p.set(k, flags[k]);
+      for (const k of ['kind', 'cat', 'minq', 'reuse', 'game']) if (flags[k]) p.set(k, flags[k]);
       process.stdout.write(await call(`/ai/search?${p}`));
       break;
     }
@@ -400,6 +401,9 @@ async function main() {
       for (const v of it.versions) console.log(`  v${String(v.version).padEnd(4)} ${new Date(v.createdAt).toLocaleDateString('pt-BR')}  ${c.dim(`${v.files}f ${v.lines}L ${v.createdBy}`)}  ${v.changelog || ''}`);
       break;
     }
+    case 'games':
+      process.stdout.write(await call('/ai/games'));
+      break;
     case 'whoami': {
       const w = await send('GET', '/api/whoami');
       console.log(`${w.name} (${w.type}) escopo: ${w.scope === 'write' ? c.green('escrita') : 'leitura'} -> ${loadConfig().url}`);

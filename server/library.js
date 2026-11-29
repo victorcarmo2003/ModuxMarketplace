@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import AdmZip from 'adm-zip';
 import { db, now } from './db.js';
 import { storeDir } from './config.js';
+import { gameSlugsOf } from './games.js';
 
 const IGNORE = new Set(['.git', '__MACOSX', '.DS_Store', 'Thumbs.db', 'node_modules']);
 const CODE_EXT = new Set(['.luau', '.lua']);
@@ -266,9 +267,11 @@ export function invalidate() { cache = null; }
 export function view(row) {
   const meta = JSON.parse(row.meta);
   const ov = JSON.parse(row.overrides);
+  const merged = { ...meta, ...ov };
   return {
     id: row.id, kind: row.kind, name: row.name, variant: row.variant,
-    ...meta, ...ov,
+    ...merged,
+    games: gameSlugsOf(merged),
     tags: JSON.parse(row.tags),
     visibility: row.visibility || 'public',
     version: row.latest, createdAt: row.created_at, updatedAt: row.updated_at, downloads: row.downloads,

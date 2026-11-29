@@ -12,7 +12,7 @@ function docOf(item) {
   if (!d) {
     d = {
       name: norm(item.name), variant: norm(item.variant), tags: norm(item.tags.join(' ')),
-      category: norm(item.category), project: norm(item.project), summary: norm(item.summary),
+      category: norm(item.category), project: norm([item.project, ...(item.games || [])].join(' ')), summary: norm(item.summary),
       api: norm(item.publicApi.join(' ')), modules: norm(item.modules.map((m) => m.name).join(' ')),
       deps: norm([...item.deps.features, ...item.deps.libs, ...item.deps.packages].join(' ')),
       notes: norm(item.notes),
@@ -26,8 +26,10 @@ export function filterItems(items, f = {}) {
   const list = (v) => (v ? String(v).split(',').map((x) => norm(x.trim())).filter(Boolean) : []);
   const kinds = list(f.kind); const cats = list(f.cat); const reuse = list(f.reuse);
   const tags = list(f.tag); const projects = list(f.project); const sides = list(f.side);
+  const games = list(f.game);
   const minQ = Number(f.minq) || 0;
   return items.filter((i) => (!kinds.length || kinds.includes(i.kind))
+    && (!games.length || games.some((g) => (i.games || []).includes(g)))
     && (!cats.length || cats.includes(norm(i.category)))
     && (!reuse.length || reuse.includes(norm(i.reusability)))
     && (!projects.length || projects.includes(norm(i.project)) || projects.includes(i.variant))

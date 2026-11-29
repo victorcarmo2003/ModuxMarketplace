@@ -5,6 +5,7 @@ import { Router } from 'express';
 import { requireRead } from './auth.js';
 import { allItems, resolveRef, readDoc, safeFile, versionDir, walkFiles, bumpDownloads } from './library.js';
 import { filterItems, search } from './search.js';
+import { gameList } from './games.js';
 
 export const ai = Router();
 
@@ -45,9 +46,15 @@ ai.get('/facets', requireRead, (req, res) => {
   };
   res.type('text/plain').send([
     `kind: ${count((i) => i.kind)}`, `category: ${count((i) => i.category)}`,
-    `reusability: ${count((i) => i.reusability)}`, `project: ${count((i) => i.project)}`,
+    `reusability: ${count((i) => i.reusability)}`, `game: ${count((i) => i.games)}`,
     `tag: ${count((i) => i.tags)}`,
   ].join('\n') + '\n');
+});
+
+// Jogos de origem: slug nome variantes features. Filtre com /ai/search?game=<slug>.
+ai.get('/games', requireRead, (req, res) => {
+  const rows = gameList(allItems(req)).map((g) => `${g.slug} | ${g.name} | ${g.variants} variants, ${g.features} features`);
+  res.type('text/plain').send(`# slug | name | counts  (use /ai/search?game=<slug>)\n${rows.join('\n')}\n`);
 });
 
 function withItem(handler) {
@@ -139,7 +146,9 @@ ai.get('/pull/*ref', requireRead, withItem((_req, res, i, v) => {
 
 export function llmsTxt(origin) {
   return `# Modux Library
-> Catálogo privado de features e libs Roblox (framework Modux, arquitetura feature-based: <Feature>/{client,server,shared}).
+> Marketplace de sistemas prontos para jogos Roblox em Luau (framework Modux, arquitetura feature-based: <Feature>/{client,server,shared}).
+> Centenas de features e libs reutilizáveis (câmera, combate, economia, inventário, UI, rede, dados, NPC, rounds, monetização…), com variantes curadas, API pública documentada, dependências e download direto para src/ via CLI.
+> Acesso ao catálogo: senha de convidado (semanal) ou API key. Este guia é público.
 > Respostas em text/plain compacto. Auth: \`Authorization: Bearer <api key>\` ou, como convidado, \`POST ${origin}/api/guest {"password":"<senha da semana>"}\` e depois o header \`x-mx-guest: <token>\` (vale 7 dias).
 
 ## Fluxo recomendado (economiza tokens)
@@ -149,9 +158,10 @@ export function llmsTxt(origin) {
    GET ${origin}/ai/bundle/<ref>?side=server   -> todo o código .luau concatenado (caro: use só se precisar)
 
 ## Endpoints
-- /ai/search?q=&kind=feature|lib&cat=&reuse=generic,adaptable&minq=3&tag=&project=&side=&limit=25&offset=0&full=1&format=json
+- /ai/search?q=&kind=feature|lib&cat=&reuse=generic,adaptable&minq=3&tag=&game=<slug>&side=&limit=25&offset=0&full=1&format=json
 - /ai/catalog  (mesmos filtros, sem q; até 1000 linhas)
-- /ai/facets   (categorias, projetos, tags e contagens)
+- /ai/facets   (categorias, jogos, tags e contagens)
+- /ai/games    (jogos de origem: slug, nome, contagens)
 - /ai/item/<ref>?v=&files=0&notes=0
 - /ai/readme/<ref>?v=
 - /ai/file/<ref>?path=&v=
