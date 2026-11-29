@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { db, now } from './db.js';
 import { config } from './config.js';
+import { verifyToken, GUEST_COOKIE } from './guest.js';
 
 const COOKIE = 'mx_session';
 const SCRYPT = { N: 16384, r: 8, p: 1 };
@@ -72,13 +73,15 @@ export function identify(req, _res, next) {
       db.prepare('UPDATE api_keys SET last_used = ? WHERE id = ?').run(now(), k.id);
     }
   }
+  // Convidado: token da senha semanal (cookie no site, header x-mx-guest no CLI/IA).
+  req.guest = !req.user && !req.apiKey && verifyToken(req.cookies?.[GUEST_COOKIE] || req.headers['x-mx-guest']);
   next();
 }
 
-// Leitura: liberada para convidados quando PUBLIC_READ estiver ligado (padrão).
+// Leitura: admin, API key ou convidado com a senha da semana (GUEST_OPEN=1 abre para todos).
 export function requireRead(req, res, next) {
-  if (req.user || req.apiKey || config.publicRead) return next();
-  res.status(401).type('text/plain').send('401 unauthorized. Send header: Authorization: Bearer <api key>\n');
+  if (req.user || req.apiKey || req.guest || config.guestOpen) return next();
+  res.status(401).type('text/plain').send('401 unauthorized. Entre com a senha de convidado da semana (POST /api/guest {"password"} e envie o token no header x-mx-guest) ou use Authorization: Bearer <api key>.\n');
 }
 
 // Só sessão de admin (ex.: gerenciar API keys).

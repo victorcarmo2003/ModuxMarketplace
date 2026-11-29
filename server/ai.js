@@ -140,7 +140,7 @@ ai.get('/pull/*ref', requireRead, withItem((_req, res, i, v) => {
 export function llmsTxt(origin) {
   return `# Modux Library
 > Catálogo privado de features e libs Roblox (framework Modux, arquitetura feature-based: <Feature>/{client,server,shared}).
-> Respostas em text/plain compacto. Leitura sem auth quando o servidor é público; senão header \`Authorization: Bearer <api key>\`.
+> Respostas em text/plain compacto. Auth: \`Authorization: Bearer <api key>\` ou, como convidado, \`POST ${origin}/api/guest {"password":"<senha da semana>"}\` e depois o header \`x-mx-guest: <token>\` (vale 7 dias).
 
 ## Fluxo recomendado (economiza tokens)
 1. GET ${origin}/ai/search?q=<termos>&limit=10   -> linhas "id kind Name/variant category reuse quality lines | summary"

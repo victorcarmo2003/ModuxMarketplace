@@ -233,3 +233,12 @@ kbd {
 .cmd { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 6px 6px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 .cmd code { font: 12.5px var(--mono); color: var(--text); overflow-wrap: anywhere; }
 .cmdhelp { margin: 0; padding: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow: auto; font: 12px/1.7 var(--mono); color: var(--muted); }
+
+.login > form, .login > details { width: min(360px, 100%); }
+.admin-login { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.admin-login > summary { cursor: pointer; padding: 14px 20px; color: var(--muted); font-size: 13px; list-style: none; }
+.admin-login > summary::-webkit-details-marker { display: none; }
+.admin-login[open] > summary { border-bottom: 1px solid var(--line); }
+.admin-login > form { border: 0; background: none; width: 100%; }
+.weekpass { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.weekpass code { font: 600 22px var(--mono); letter-spacing: .1em; color: var(--accent); }

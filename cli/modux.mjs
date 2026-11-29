@@ -6,12 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const CONFIG = path.join(os.homedir(), '.modux.json');
 const LOCK = 'modux.lock.json';
 const DOC_FILES = new Set(['feature.json', 'lib.json', 'README.md', 'LIBRARY.md']);
 const IGNORE = new Set(['.git', 'node_modules', '.DS_Store', 'Thumbs.db', '__MACOSX']);
-const VALUE_FLAGS = ['dir', 'v', 'kind', 'cat', 'minq', 'limit', 'reuse', 'name', 'variant', 'summary', 'category', 'quality', 'project', 'notes', 'config', 'tags', 'add-tag', 'rm-tag', 'changelog'];
+const VALUE_FLAGS = ['guest', 'game', 'dir', 'v', 'kind', 'cat', 'minq', 'limit', 'reuse', 'name', 'variant', 'summary', 'category', 'quality', 'project', 'notes', 'config', 'tags', 'add-tag', 'rm-tag', 'changelog'];
 const META_FLAGS = { summary: 'summary', category: 'category', reuse: 'reusability', quality: 'quality', project: 'project', notes: 'notes', config: 'config' };
 
 const c = process.stdout.isTTY && !process.env.NO_COLOR
@@ -41,40 +41,42 @@ function parseArgs(argv) {
 function loadConfig() {
   let cfg = {};
   try { cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8')); } catch {}
-  return { url: process.env.MODUX_URL || cfg.url, key: process.env.MODUX_KEY || cfg.key };
+  return { url: process.env.MODUX_URL || cfg.url, key: process.env.MODUX_KEY || cfg.key, guest: cfg.guest };
 }
 
-// Sem key = convidado (só leitura, se o servidor permitir).
-const authHeader = (key) => (key ? { authorization: `Bearer ${key}` } : {});
-const noAuthMsg = (key) => (key
+// API key (Bearer) ou token de convidado (senha da semana, header x-mx-guest).
+const authHeader = (key, guest) => (key ? { authorization: `Bearer ${key}` } : guest ? { 'x-mx-guest': guest } : {});
+const noAuthMsg = (key, guest) => (key
   ? 'API key inválida. Gere outra no site (API para IA) e rode modux login.'
-  : 'esta ação precisa de API key (push/edit/delete pedem key de escrita): modux login <url> <api-key>');
+  : guest
+    ? 'acesso de convidado expirou ou esta ação pede API key de escrita. Rode: modux login <url> --guest <senha-da-semana>'
+    : 'precisa entrar: modux login <url> --guest <senha-da-semana> (ou modux login <url> <api-key>)');
 
 async function call(p, { json = false } = {}) {
-  const { url, key } = loadConfig();
-  if (!url) die('rode primeiro: modux login <url> [api-key]');
-  const res = await fetch(url.replace(/\/$/, '') + p, { headers: authHeader(key) });
+  const { url, key, guest } = loadConfig();
+  if (!url) die('rode primeiro: modux login <url> --guest <senha> | <api-key>');
+  const res = await fetch(url.replace(/\/$/, '') + p, { headers: authHeader(key, guest) });
   const body = json && res.ok ? await res.json() : await res.text();
   if (res.status === 300) throw new Error(`ref ambígua:
 ${body}use o id, feature:Nome/variante ou lib:Nome/variante`);
-  if (res.status === 401) die(noAuthMsg(key));
+  if (res.status === 401) die(noAuthMsg(key, guest));
   if (!res.ok) throw new Error(typeof body === "string" && body.trim() ? body.trim() : String(res.status));
   return body;
 }
 
 // Requisições JSON/multipart para a API do site.
 async function send(method, p, body) {
-  const { url, key } = loadConfig();
-  if (!url) die('rode primeiro: modux login <url> [api-key]');
+  const { url, key, guest } = loadConfig();
+  if (!url) die('rode primeiro: modux login <url> --guest <senha> | <api-key>');
   const isForm = body instanceof FormData;
   const res = await fetch(url.replace(/\/$/, '') + p, {
     method,
-    headers: { ...authHeader(key), ...(body && !isForm ? { 'content-type': 'application/json' } : {}) },
+    headers: { ...authHeader(key, guest), ...(body && !isForm ? { 'content-type': 'application/json' } : {}) },
     body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 300) throw new Error(`ref ambígua: ${data.candidates.map((x) => `${x.kind}:${x.ref} (#${x.id})`).join(', ')}`);
-  if (res.status === 401) die(noAuthMsg(key));
+  if (res.status === 401) die(noAuthMsg(key, guest));
   if (!res.ok) throw new Error(data.error || String(res.status));
   return data;
 }
@@ -267,7 +269,8 @@ function pruneEmpty(dir) {
 
 const HELP = `${c.bold('modux')} ${VERSION} — Modux Library CLI
 
-  modux login <url> [api-key]      salva servidor (e key) em ~/.modux.json; sem key = convidado
+  modux login <url> --guest <senha> convidado: senha da semana (vale 7 dias, só leitura)
+  modux login <url> <api-key>      com API key (de escrita para push/edit/delete)
   modux search <termos> [--kind feature|lib] [--cat camera] [--minq 3] [--limit 20]
   modux info <ref>                 metadata, deps, API e arquivos
   modux add <ref...> [opções]      baixa para src/<Nome> (libs em src/Libs)
@@ -302,11 +305,21 @@ async function main() {
   const { args, flags } = parseArgs(rest);
   switch (cmd) {
     case 'login': {
-      const [url, key] = args;
-      if (!url) die('uso: modux login <url> [api-key]');
-      fs.writeFileSync(CONFIG, JSON.stringify({ url: url.replace(/\/$/, ''), ...(key ? { key } : {}) }, null, 2), { mode: 0o600 });
+      const [rawUrl, key] = args;
+      if (!rawUrl || (!key && (!flags.guest || flags.guest === true))) die('uso: modux login <url> --guest <senha-da-semana>   ou   modux login <url> <api-key>');
+      const url = rawUrl.replace(/\/$/, '');
+      const cfg = { url };
+      if (key) cfg.key = key;
+      else {
+        const r = await fetch(`${url}/api/guest`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: String(flags.guest) }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) die(d.error || `falhou (${r.status})`);
+        cfg.guest = d.token;
+        cfg.guestExpires = d.expires;
+      }
+      fs.writeFileSync(CONFIG, JSON.stringify(cfg, null, 2), { mode: 0o600 });
       await call('/ai/facets');
-      console.log(c.green('ok ') + `conectado em ${url}` + (key ? '' : c.dim(' como convidado (só leitura; push/edit pedem key de escrita)')));
+      console.log(c.green('ok ') + `conectado em ${url}` + (key ? '' : c.dim(` como convidado até ${new Date(cfg.guestExpires).toLocaleDateString('pt-BR')} (só leitura)`)));
       break;
     }
     case 'search': case 's': {

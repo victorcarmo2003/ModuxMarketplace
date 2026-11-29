@@ -5,6 +5,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import multer from 'multer';
 import { config, tmpDir } from './config.js';
+import { checkPassword, issueToken, currentPassword, GUEST_COOKIE } from './guest.js';
 import { db } from './db.js';
 import {
   identify, requireRead, requireAdmin, requireWrite, actorName, csrf, login, logout, setSessionCookie, loginLimiter, createApiKey,
@@ -42,7 +43,7 @@ const origin = (req) => {
 };
 
 // ---------- Público ----------
-app.get('/llms.txt', (req, res) => res.type('text/plain').send(llmsTxt(origin(req))));
+app.get('/llms.txt', requireRead, (req, res) => res.type('text/plain').send(llmsTxt(origin(req))));
 app.get('/robots.txt', (_req, res) => res.type('text/plain').send('User-agent: *\nDisallow: /\n'));
 // CLI: público (não contém segredo; a key fica só na máquina de quem usa).
 app.get('/cli/modux-cli.tgz', (_req, res) => res.type('application/gzip').send(cliTarball()));
@@ -58,12 +59,26 @@ app.post('/api/login', loginLimiter, (req, res) => {
   setSessionCookie(res, r.token, r.expires);
   res.json({ username: r.user.username, role: r.user.role });
 });
-app.post('/api/logout', (req, res) => { logout(req, res); res.json({ ok: true }); });
+app.post('/api/logout', (req, res) => {
+  logout(req, res);
+  res.clearCookie(GUEST_COOKIE, { path: '/' });
+  res.json({ ok: true });
+});
 app.get('/api/me', (req, res) => {
   if (req.user) return res.json(req.user);
-  if (config.publicRead) return res.json({ username: null, role: 'guest' });
+  if (req.guest || config.guestOpen) return res.json({ username: null, role: 'guest' });
   res.status(401).json({ error: 'login required' });
 });
+
+// Convidado: troca a senha da semana por um token de até 7 dias (cookie + resposta para o CLI).
+app.post('/api/guest', loginLimiter, (req, res) => {
+  if (!checkPassword(req.body?.password)) return res.status(401).json({ error: 'Senha de convidado inválida ou expirada' });
+  const { token, expires } = issueToken();
+  res.cookie(GUEST_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, expires: new Date(expires), path: '/' });
+  res.json({ role: 'guest', token, expires });
+});
+// Senha da semana: só o admin vê, para compartilhar.
+app.get('/api/guest/password', requireAdmin, (_req, res) => res.json(currentPassword()));
 
 // ---------- Catálogo ----------
 app.get('/api/items', requireRead, (req, res) => res.json(allItems(req)));

@@ -106,8 +106,27 @@ function render() {
 
 // ---------- login ----------
 function renderLogin() {
+  // Convidado: senha da semana (o admin compartilha).
+  const gErr = h('div', { class: 'err' });
+  const gPass = h('input', { class: 'input mono', name: 'guest', placeholder: 'XXXX-XXXX', autocomplete: 'off', required: true, autofocus: !isGuest(), style: 'text-transform:uppercase;letter-spacing:.08em' });
+  const gBtn = h('button', { class: 'btn primary', type: 'submit' }, 'Entrar como convidado');
+  const guestForm = h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault(); gBtn.disabled = true; gErr.textContent = '';
+      try {
+        await api('/api/guest', { method: 'POST', body: { password: gPass.value } });
+        await boot(); location.hash = '#/';
+      } catch (ex) { gErr.textContent = ex.message; gBtn.disabled = false; }
+    },
+  },
+  h('div', { class: 'logo' }, h('b', {}, 'M'), h('span', {}, 'Modux Library')),
+  h('h1', {}, 'Acesso de convidado'),
+  h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Digite a senha desta semana. Ela muda toda segunda-feira; peça ao administrador.'),
+  h('label', { class: 'field' }, 'Senha da semana', gPass),
+  gErr, gBtn);
+
   const err = h('div', { class: 'err' });
-  const user = h('input', { class: 'input', name: 'username', autocomplete: 'username', required: true, autofocus: true });
+  const user = h('input', { class: 'input', name: 'username', autocomplete: 'username', required: true });
   const pass = h('input', { class: 'input', name: 'password', type: 'password', autocomplete: 'current-password', required: true });
   const btn = h('button', { class: 'btn primary', type: 'submit' }, 'Entrar');
   const form = h('form', {
@@ -119,13 +138,14 @@ function renderLogin() {
       } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
     },
   },
-  h('div', { class: 'logo' }, h('b', {}, 'M'), h('span', {}, 'Modux Library')),
-  h('h1', {}, 'Entrar'),
+  h('h1', {}, 'Administrador'),
   h('label', { class: 'field' }, 'Usuário', user),
   h('label', { class: 'field' }, 'Senha', pass),
   err, btn,
   isGuest() && h('a', { href: '#/', class: 'muted', style: 'text-align:center;font-size:13px' }, 'Continuar como convidado'));
-  $app.replaceChildren(h('div', { class: 'login' }, form));
+  $app.replaceChildren(h('div', { class: 'login', style: 'gap:16px;align-content:center' },
+    !isGuest() && guestForm,
+    h('details', { class: 'admin-login', open: isGuest() || undefined }, h('summary', {}, 'Entrar como administrador'), form)));
 }
 
 // ---------- topo ----------
@@ -143,10 +163,9 @@ function topbar(r) {
     h('button', { class: 'btn', onclick: () => openCli(), title: 'Baixar o CLI' }, svg(ICON.terminal), h('span', { class: 'hide-sm' }, 'CLI')),
     state.me.role === 'admin' && h('button', { class: 'btn primary', onclick: () => openUpload() }, svg(ICON.upload), h('span', { class: 'hide-sm' }, 'Enviar')),
     h('a', { class: 'btn ghost hide-sm', href: '#/keys', title: 'API para IA' }, svg(ICON.key)),
-    isGuest()
-      ? h('a', { class: 'btn ghost sm', href: '#/login' }, 'Entrar')
-      : [h('span', { class: 'user' }, state.me.username),
-        h('button', { class: 'btn ghost sm', onclick: async () => { await api('/api/logout', { method: 'POST' }); await boot(); } }, 'Sair')],
+    isGuest() && h('a', { class: 'btn ghost sm', href: '#/login' }, 'Admin'),
+    h('span', { class: 'user' }, isGuest() ? 'convidado' : state.me.username),
+    h('button', { class: 'btn ghost sm', onclick: async () => { await api('/api/logout', { method: 'POST' }); await boot(); } }, 'Sair'),
   );
 }
 document.addEventListener('keydown', (e) => {
@@ -404,7 +423,7 @@ function openCli() {
     h('h2', {}, 'Modux CLI'),
     h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Baixa features direto para a pasta src do projeto (src/<Nome>, libs em src/Libs) e registra tudo em modux.lock.json. Precisa de Node 18+.'),
     line('1. Instalar', `npm i -g ${o}/cli/modux-cli.tgz`),
-    line('2. Conectar (key só é necessária para push/edit)', `modux login ${o}`),
+    line('2. Conectar com a senha da semana (ou uma API key para push/edit)', `modux login ${o} --guest XXXX-XXXX`),
     line('3. Usar na raiz do projeto', 'modux add Camera/forge-a-sword --deps'),
     h('pre', { class: 'cmdhelp' }, h('code', {}, [
       'modux search <termos>       buscar',
@@ -543,6 +562,7 @@ async function renderKeys() {
   $app.append(main);
   const isAdmin = state.me.role === 'admin';
   const keys = isAdmin ? await api('/api/keys') : [];
+  const week = isAdmin ? await api('/api/guest/password') : null;
   const nameIn = h('input', { class: 'input', placeholder: 'Nome (ex.: claude-code)', style: 'max-width:260px' });
   const writeIn = h('input', { type: 'checkbox' });
   const created = h('div');
@@ -551,8 +571,13 @@ async function renderKeys() {
     h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Biblioteca'), ' / API para IA'),
     h('div', { class: 'dhead' }, h('div', {}, h('h1', {}, 'API para IA'),
       h('p', { class: 'lead' }, 'Respostas em texto plano, uma linha por item, para gastar o mínimo de tokens. Aponte seu agente para ', h('a', { href: '/llms.txt', target: '_blank', style: 'color:var(--accent)' }, '/llms.txt'), '.'))),
+    week && h('div', { class: 'box' }, h('h4', {}, `Senha de convidado · semana ${week.week}`),
+      h('div', { class: 'weekpass' }, h('code', {}, week.password),
+        h('button', { class: 'btn sm', onclick: () => copy(week.password, 'Senha copiada') }, svg(ICON.copy, 14), 'Copiar'),
+        h('span', { class: 'muted', style: 'font-size:13px' }, `troca sozinha em ${fmtDate(week.validUntil)} (a anterior ainda vale 12 h)`)),
+      h('p', { class: 'muted', style: 'margin:10px 0 0;font-size:13px' }, `CLI: modux login ${base} --guest ${week.password}`)),
     h('div', { class: 'box' }, h('h4', {}, 'Exemplo'),
-      h('pre', { class: 'md' }, h('code', {}, `curl -H "Authorization: Bearer mx_..." "${base}/ai/search?q=inventory&limit=10"\ncurl -H "Authorization: Bearer mx_..." "${base}/ai/item/Inventory/sell-hotdogs"`))),
+      h('pre', { class: 'md' }, h('code', {}, `curl -X POST -H "content-type: application/json" -d '{"password":"XXXX-XXXX"}' ${base}/api/guest   # -> token\ncurl -H "x-mx-guest: <token>" "${base}/ai/search?q=inventory&limit=10"\ncurl -H "Authorization: Bearer mx_..." "${base}/ai/item/Camera/shake"`))),
     isAdmin && h('div', { class: 'box' }, h('h4', {}, 'Nova key'),
       h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, nameIn,
         h('label', { class: 'muted', style: 'display:inline-flex;gap:6px;align-items:center;font-size:13px', title: 'Permite modux push, edit e delete' }, writeIn, 'Escrita (push/edit/delete)'),
