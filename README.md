@@ -42,26 +42,26 @@ Uma linha por item: `id kind Name/variant category reuse quality lines | summary
 
 ## CLI
 
-Arquivo único sem dependências (`cli/modux.mjs`), servido pelo próprio site (botão **CLI** no topo).
+Arquivo único sem dependências (`cli/mdx.mjs`), servido pelo próprio site (botão **CLI** no topo).
 
 ```bash
-npm i -g https://<site>/cli/modux-cli.tgz
-modux login https://<site> <api-key>
-modux add Camera/forge-a-sword --deps   # src/Camera (+ deps da mesma variante); libs vão para src/Libs
-modux search inventory | modux info <ref> | modux update | modux list | modux remove <Nome>
+npm i -g https://<site>/cli/mdx-cli.tgz
+mdx login https://<site> <api-key>
+mdx add Camera/forge-a-sword --deps   # src/Camera (+ deps da mesma variante); libs vão para src/Libs
+mdx search inventory | mdx info <ref> | mdx update | mdx list | mdx remove <Nome>
 ```
 
 Com uma key **de escrita** (marque "Escrita" ao gerar no site, ou `npm run apikey -- add <nome> --write`), o CLI faz tudo que o site faz:
 
 ```bash
-modux push src/Inventory --variant meu-jogo --summary "Inventário com stacks" \
+mdx push src/Inventory --variant meu-jogo --summary "Inventário com stacks" \
   --category economy --reuse generic --quality 4 --tags vide,datastore -m "primeira versão"
-modux push Inventory -m "corrige stacks"        # nova versão (só se algo mudou; --force para forçar)
-modux push src/Libs/Ring --summary "Ring buffer" # libs: pasta ou arquivo dentro de src/Libs
-modux edit Inventory/meu-jogo --add-tag ui --rm-tag datastore --quality 5
-modux versions Inventory/meu-jogo
-modux delete Inventory/meu-jogo                 # pede confirmação (-y pula)
-modux whoami
+mdx push Inventory -m "corrige stacks"        # nova versão (só se algo mudou; --force para forçar)
+mdx push src/Libs/Ring --summary "Ring buffer" # libs: pasta ou arquivo dentro de src/Libs
+mdx edit Inventory/meu-jogo --add-tag ui --rm-tag datastore --quality 5
+mdx versions Inventory/meu-jogo
+mdx delete Inventory/meu-jogo                 # pede confirmação (-y pula)
+mdx whoami
 ```
 
 A variante padrão do push é o nome da pasta do projeto. Gerenciar API keys fica só no site (uma key vazada não cria outras).
@@ -76,7 +76,7 @@ Rodando como serviço systemd **de usuário** (sem sudo), porque a porta 80 da V
 - Node em `~/.local/node`, app em `~/modux/app`, dados em `~/modux/data`, porta **8080**
 - `loginctl enable-linger` ativo, então sobe sozinho no boot
 - Atualizar: `bash deploy/deploy-user.sh` (envia o `HEAD` do git, roda `npm ci` e reinicia)
-- Logs: `ssh hakor@<ip> journalctl --user -u modux -f`
+- Logs: `ssh hakor@<ip> journalctl --user -u mdx -f`
 - Criar admin: `ssh -t hakor@<ip> "cd ~/modux/app && DATA_DIR=~/modux/data ~/.local/node/bin/node scripts/user.js add <nome>"`
 
 Quando houver domínio, adicione um bloco no `/etc/caddy/Caddyfile` (precisa de sudo) e troque `COOKIE_SECURE=1 TRUST_PROXY=1`:
@@ -96,7 +96,7 @@ modux.seudominio.com {
 ```bash
 scp deploy/setup-vm.sh user@host:/tmp/ && ssh user@host 'sudo bash /tmp/setup-vm.sh [dominio]'
 deploy/deploy.sh user@host
-ssh user@host 'cd /opt/modux && sudo -u modux env DATA_DIR=/var/lib/modux npm run user -- add <usuario>'
+ssh user@host 'cd /opt/mdx && sudo -u mdx env DATA_DIR=/var/lib/mdx npm run user -- add <usuario>'
 ```
 
 Com domínio, o Caddy emite HTTPS sozinho (aponte o registro A para o IP da VM e rode o `setup-vm.sh <dominio>` de novo).

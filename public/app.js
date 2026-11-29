@@ -384,7 +384,7 @@ function hero() {
   const cats = counts([...new Map(state.items.map((i) => [`${i.kind}:${i.name}`, i])).values()], (i) => i.category).slice(0, 12);
   return h('section', { class: 'hero' },
     h('h1', {}, 'O que você vai construir hoje?'),
-    h('p', { class: 'muted' }, `${feats} sistemas prontos para Roblox, de ${state.games.length} jogos. Escolha a ★ recomendada e instale com `, h('code', {}, 'modux add <Nome>'), '.'),
+    h('p', { class: 'muted' }, `${feats} sistemas prontos para Roblox, de ${state.games.length} jogos. Escolha a ★ recomendada e instale com `, h('code', {}, 'mdx add <Nome>'), '.'),
     h('div', { class: 'cat-chips' }, cats.map(([c, n]) => h('button', { class: 'cat-chip', onclick: () => { state.f.cat = new Set([c]); refresh(); } }, c, h('span', {}, n)))),
     state.games.length > 0 && h('div', { class: 'games-strip' },
       h('div', { class: 'strip-head' }, h('b', {}, 'Por jogo'), h('a', { href: '#/games' }, 'ver todos →')),
@@ -487,7 +487,7 @@ async function renderItem(id, tab) {
   const refs = all.filter((x) => x.tier === 'reference' && !x.recommended && x.id !== it.id);
   const ref = `${it.name}/${it.variant}`;
   const kindRef = it.kind === 'feature' ? ref : `${it.kind}:${ref}`;
-  const cmd = `modux add ${kindRef}`;
+  const cmd = `mdx add ${kindRef}`;
   const tabs = [['overview', 'Visão geral'], ['files', 'Arquivos', it.files], all.length > 1 && ['compare', 'Comparar variantes', all.length], ['versions', 'Versões', it.versions.length], ['ai', 'Para IA']].filter(Boolean);
   const body = h('div');
   const pill = (v) => h('a', {
@@ -620,7 +620,7 @@ async function renderFiles(it, body) {
       h('span', { class: 'vact' }, h('span', { class: 'faint' }, `${txt.split('\n').length} linhas`),
         h('button', { class: 'btn ghost sm', onclick: () => copy(txt) }, svg(ICON.copy, 14), 'Copiar'),
         h('a', { class: 'btn ghost sm', href: dl(f.path), download: '' }, svg(ICON.download, 14), 'Baixar'),
-        h('button', { class: 'btn ghost sm', title: 'Comando do CLI para baixar só este arquivo', onclick: () => copy(`modux get ${it.kind === 'feature' ? '' : `${it.kind}:`}${it.name}/${it.variant} ${f.path}`, 'Comando copiado') }, svg(ICON.terminal, 14), 'CLI')));
+        h('button', { class: 'btn ghost sm', title: 'Comando do CLI para baixar só este arquivo', onclick: () => copy(`mdx get ${it.kind === 'feature' ? '' : `${it.kind}:`}${it.name}/${it.variant} ${f.path}`, 'Comando copiado') }, svg(ICON.terminal, 14), 'CLI')));
     code.textContent = txt;
     code.className = 'hljs';
     const lang = /\.(luau|lua)$/.test(f.path) ? 'lua' : /\.json$/.test(f.path) ? 'json' : null;
@@ -657,24 +657,24 @@ function openCli() {
   modal(
     h('h2', {}, 'Modux CLI'),
     h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Baixa features direto para a pasta src do projeto (src/<Nome>, libs em src/Libs) e registra tudo em modux.lock.json. Precisa de Node 18+.'),
-    line('1. Instalar', `npm i -g ${o}/cli/modux-cli.tgz`),
-    line('2. Conectar com a senha da semana (ou uma API key para push/edit)', `modux login ${o} --guest XXXX-XXXX`),
-    line('3. Usar na raiz do projeto', 'modux add Camera/forge-a-sword --deps'),
+    line('1. Instalar', `npm i -g ${o}/cli/mdx-cli.tgz`),
+    line('2. Conectar com a senha da semana (ou uma API key para push/edit)', `mdx login ${o} --guest XXXX-XXXX`),
+    line('3. Usar na raiz do projeto', 'mdx add Camera/forge-a-sword --deps'),
     h('pre', { class: 'cmdhelp' }, h('code', {}, [
-      'modux search <termos>       buscar',
-      'modux info <ref>            deps, API e arquivos',
-      'modux add <ref> [--deps]    baixar para src/',
-      'modux update                atualizar tudo do lock',
-      'modux list | remove <Nome>',
+      'mdx search <termos>       buscar',
+      'mdx info <ref>            deps, API e arquivos',
+      'mdx add <ref> [--deps]    baixar para src/',
+      'mdx update                atualizar tudo do lock',
+      'mdx list | remove <Nome>',
       '',
       'Com key de escrita:',
-      'modux push src/<Nome> --variant <var> --summary "..." --tags a,b',
-      'modux edit <ref> --quality 4 --add-tag vide',
-      'modux versions <ref> | delete <ref>',
+      'mdx push src/<Nome> --variant <var> --summary "..." --tags a,b',
+      'mdx edit <ref> --quality 4 --add-tag vide',
+      'mdx versions <ref> | delete <ref>',
     ].join('\n'))),
     h('div', { class: 'btns' },
       h('a', { class: 'btn ghost', href: '#/keys', onclick: () => document.querySelector('.modal-bg')?.remove() }, svg(ICON.key, 15), 'Gerar key'),
-      h('a', { class: 'btn primary', href: '/cli/modux.mjs', download: 'modux.mjs' }, svg(ICON.download), 'Baixar modux.mjs')));
+      h('a', { class: 'btn primary', href: '/cli/mdx.mjs', download: 'mdx.mjs' }, svg(ICON.download), 'Baixar mdx.mjs')));
 }
 
 // ---------- modais ----------
@@ -850,12 +850,12 @@ async function renderKeys() {
       h('div', { class: 'weekpass' }, h('code', {}, week.password),
         h('button', { class: 'btn sm', onclick: () => copy(week.password, 'Senha copiada') }, svg(ICON.copy, 14), 'Copiar'),
         h('span', { class: 'muted', style: 'font-size:13px' }, `troca sozinha em ${fmtDate(week.validUntil)} (a anterior ainda vale 12 h)`)),
-      h('p', { class: 'muted', style: 'margin:10px 0 0;font-size:13px' }, `CLI: modux login ${base} --guest ${week.password}`)),
+      h('p', { class: 'muted', style: 'margin:10px 0 0;font-size:13px' }, `CLI: mdx login ${base} --guest ${week.password}`)),
     h('div', { class: 'box' }, h('h4', {}, 'Exemplo'),
       h('pre', { class: 'md' }, h('code', {}, `curl -X POST -H "content-type: application/json" -d '{"password":"XXXX-XXXX"}' ${base}/api/guest   # -> token\ncurl -H "x-mx-guest: <token>" "${base}/ai/search?q=inventory&limit=10"\ncurl -H "Authorization: Bearer mx_..." "${base}/ai/item/Camera/shake"`))),
     isAdmin && h('div', { class: 'box' }, h('h4', {}, 'Nova key'),
       h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, nameIn,
-        h('label', { class: 'muted', style: 'display:inline-flex;gap:6px;align-items:center;font-size:13px', title: 'Permite modux push, edit e delete' }, writeIn, 'Escrita (push/edit/delete)'),
+        h('label', { class: 'muted', style: 'display:inline-flex;gap:6px;align-items:center;font-size:13px', title: 'Permite mdx push, edit e delete' }, writeIn, 'Escrita (push/edit/delete)'),
         h('button', {
         class: 'btn primary', onclick: async () => {
           const r = await api('/api/keys', { method: 'POST', body: { name: nameIn.value || 'agent', scope: writeIn.checked ? 'write' : 'read' } });

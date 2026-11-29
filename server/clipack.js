@@ -1,4 +1,4 @@
-// Monta o pacote npm do CLI (.tgz) em memória, para instalar com: npm i -g <site>/cli/modux-cli.tgz
+// Monta o pacote npm do CLI (.tgz) em memória, para instalar com: npm i -g <site>/cli/mdx-cli.tgz
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -30,7 +30,7 @@ let cache = null;
 export function cliTarball() {
   if (cache) return cache;
   const parts = [];
-  for (const f of ['package.json', 'modux.mjs']) {
+  for (const f of ['package.json', 'mdx.mjs']) {
     const data = fs.readFileSync(path.join(CLI_DIR, f));
     parts.push(tarHeader(`package/${f}`, data.length, f.endsWith('.mjs') ? 0o755 : 0o644), data, Buffer.alloc((512 - (data.length % 512)) % 512));
   }
@@ -39,5 +39,5 @@ export function cliTarball() {
   return cache;
 }
 
-export const cliScriptPath = path.join(CLI_DIR, 'modux.mjs');
+export const cliScriptPath = path.join(CLI_DIR, 'mdx.mjs');
 export const cliVersion = () => JSON.parse(fs.readFileSync(path.join(CLI_DIR, 'package.json'), 'utf8')).version;

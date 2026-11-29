@@ -155,7 +155,7 @@ ai.get('/pull/*ref', requireRead, withItem((_req, res, i, v) => {
 }));
 
 // Escolhe a variante de uma dependência: a do mesmo jogo (origem antes de identicalIn), senão a recomendada,
-// senão a única. Usado por `modux add --deps`.  /ai/pick?kind=feature&name=Profile&games=sell-hotdogs,taskforce
+// senão a única. Usado por `mdx add --deps`.  /ai/pick?kind=feature&name=Profile&games=sell-hotdogs,taskforce
 ai.get('/pick', requireRead, (req, res) => {
   const kind = String(req.query.kind || 'feature');
   const name = String(req.query.name || '').toLowerCase();
@@ -178,7 +178,7 @@ ai.get('/pick', requireRead, (req, res) => {
   res.status(300).json({ error: 'ambígua', candidates: cands.map((i) => ({ id: i.id, kind: i.kind, ref: `${i.name}/${i.variant}${i.recommended ? '*' : ''}` })) });
 });
 
-// wally.<jogo>.toml de referência (vem junto do item Framework Modux). Usado por `modux add --wally`.
+// wally.<jogo>.toml de referência (vem junto do item Framework Modux). Usado por `mdx add --wally`.
 ai.get('/wally/:game', requireRead, (req, res) => {
   const game = String(req.params.game || '');
   if (!/^[a-z0-9-]{1,60}$/.test(game)) return res.status(400).type('text/plain').send('jogo inválido\n');

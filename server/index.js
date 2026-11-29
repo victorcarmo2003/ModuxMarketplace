@@ -58,11 +58,14 @@ app.get('/robots.txt', (req, res) => res.type('text/plain').send(
   `User-agent: *\nAllow: /llms.txt\nAllow: /docs.md\nAllow: /robots.txt\nDisallow: /\n\n# Guia para IAs: ${origin(req)}/llms.txt\n`,
 ));
 // CLI: público (não contém segredo; a key fica só na máquina de quem usa).
+app.get('/cli/mdx-cli.tgz', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.type('application/gzip').send(cliTarball()); });
+// Endereço antigo do pacote (CLI 1.x se chamava `modux`): o `modux upgrade` antigo baixa daqui e migra
+// para `mdx`. O pacote npm continua "modux-cli", então a reinstalação remove o comando `modux`.
 app.get('/cli/modux-cli.tgz', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.type('application/gzip').send(cliTarball()); });
-// Versão publicada do CLI (o `modux` compara para avisar e para o `modux upgrade`).
+// Versão publicada do CLI (o `mdx` compara para avisar e para o `mdx upgrade`).
 app.get('/cli/version', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.json({ version: cliVersion() }); });
-app.get('/cli/modux.mjs', (_req, res) => {
-  res.set('Content-Disposition', 'attachment; filename="modux.mjs"');
+app.get('/cli/mdx.mjs', (_req, res) => {
+  res.set('Content-Disposition', 'attachment; filename="mdx.mjs"');
   res.type('text/javascript').sendFile(cliScriptPath);
 });
 

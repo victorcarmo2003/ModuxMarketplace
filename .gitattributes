@@ -1,2 +1,2 @@
 *.sh text eol=lf
-cli/modux.mjs text eol=lf
+cli/mdx.mjs text eol=lf

@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 
-const VERSION = '1.7.0';
-const CONFIG = path.join(os.homedir(), '.modux.json');
+const VERSION = '2.0.0';
+const CONFIG = path.join(os.homedir(), '.mdx.json');
 const LOCK = 'modux.lock.json';
 const DOC_FILES = new Set(['feature.json', 'lib.json', 'README.md', 'LIBRARY.md']);
 const IGNORE = new Set(['.git', 'node_modules', '.DS_Store', 'Thumbs.db', '__MACOSX']);
@@ -46,21 +46,27 @@ function parseArgs(argv) {
 
 function loadConfig() {
   let cfg = {};
-  try { cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8')); } catch {}
-  return { url: process.env.MODUX_URL || cfg.url, key: process.env.MODUX_KEY || cfg.key, guest: cfg.guest };
+  try { cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8')); } catch {
+    // Migração do nome antigo do CLI (modux -> mdx): reaproveita o login salvo em ~/.modux.json.
+    try {
+      cfg = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.modux.json'), 'utf8'));
+      fs.writeFileSync(CONFIG, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+    } catch {}
+  }
+  return { url: process.env.MDX_URL || cfg.url, key: process.env.MDX_KEY || cfg.key, guest: cfg.guest };
 }
 
 // API key (Bearer) ou token de convidado (senha da semana, header x-mx-guest).
 const authHeader = (key, guest) => (key ? { authorization: `Bearer ${key}` } : guest ? { 'x-mx-guest': guest } : {});
 const noAuthMsg = (key, guest) => (key
-  ? 'API key inválida. Gere outra no site (API para IA) e rode modux login.'
+  ? 'API key inválida. Gere outra no site (API para IA) e rode mdx login.'
   : guest
-    ? 'acesso de convidado expirou ou esta ação pede API key de escrita. Rode: modux login <url> --guest <senha-da-semana>'
-    : 'precisa entrar: modux login <url> --guest <senha-da-semana> (ou modux login <url> <api-key>)');
+    ? 'acesso de convidado expirou ou esta ação pede API key de escrita. Rode: mdx login <url> --guest <senha-da-semana>'
+    : 'precisa entrar: mdx login <url> --guest <senha-da-semana> (ou mdx login <url> <api-key>)');
 
 async function call(p, { json = false } = {}) {
   const { url, key, guest } = loadConfig();
-  if (!url) die('rode primeiro: modux login <url> --guest <senha> | <api-key>');
+  if (!url) die('rode primeiro: mdx login <url> --guest <senha> | <api-key>');
   const res = await fetch(url.replace(/\/$/, '') + p, { headers: authHeader(key, guest) });
   const body = json && res.ok ? await res.json() : await res.text();
   if (res.status === 300) throw new Error(`ref ambígua:
@@ -73,7 +79,7 @@ ${body}use o id, feature:Nome/variante ou lib:Nome/variante`);
 // Requisições JSON/multipart para a API do site.
 async function send(method, p, body) {
   const { url, key, guest } = loadConfig();
-  if (!url) die('rode primeiro: modux login <url> --guest <senha> | <api-key>');
+  if (!url) die('rode primeiro: mdx login <url> --guest <senha> | <api-key>');
   const isForm = body instanceof FormData;
   const res = await fetch(url.replace(/\/$/, '') + p, {
     method,
@@ -215,7 +221,7 @@ async function install(ref, flags, root, lock, seen = new Set()) {
         await install(ref, { ...flags, v: undefined, _games: games }, root, lock, seen);
       } catch (e) {
         seen.add(`${k}:${d}`); // avisa uma vez só por dependência
-        console.log(c.yellow(`  dep ${k}:${d}`) + c.dim(` não instalada: ${e.message}. Escolha com: modux add ${k}:${d}/<variante>`));
+        console.log(c.yellow(`  dep ${k}:${d}`) + c.dim(` não instalada: ${e.message}. Escolha com: mdx add ${k}:${d}/<variante>`));
       }
     }
   } else {
@@ -367,7 +373,7 @@ function pruneEmpty(dir) {
 }
 
 // =====================================================================================
-// TUI: `modux` sem argumentos abre uma interface interativa (abas, busca ao vivo,
+// TUI: `mdx` sem argumentos abre uma interface interativa (abas, busca ao vivo,
 // detalhe, instalar com deps/wally, atualizar/remover). ANSI puro, sem dependências.
 // =====================================================================================
 const A = { fg: (n) => `\x1b[38;5;${n}m`, bg: (n) => `\x1b[48;5;${n}m`, reset: '\x1b[0m', bold: '\x1b[1m', nobold: '\x1b[22m' };
@@ -607,8 +613,8 @@ function frame() {
   const cfg = loadConfig();
   let host = '';
   try { host = new URL(cfg.url).host; } catch {}
-  const brand = `${A.bg(K.bar)} ${paint(K.accent, bold('◆ modux'))}${paint(K.muted, '  library')}`;
-  const info = (S.update ? paint(K.warn, `↑ ${S.update} (modux upgrade)  `) : '') + paint(K.faint, `${host}${S.who ? `  ·  ${S.who}` : ''}  ·  ${path.basename(S.root || '')} `);
+  const brand = `${A.bg(K.bar)} ${paint(K.accent, bold('◆ mdx'))}${paint(K.muted, '  modux library')}`;
+  const info = (S.update ? paint(K.warn, `↑ ${S.update} (mdx upgrade)  `) : '') + paint(K.faint, `${host}${S.who ? `  ·  ${S.who}` : ''}  ·  ${path.basename(S.root || '')} `);
   rows.push(A.bg(K.bar) + fit(brand, W - visLen(info)) + info + A.reset);
   // Abas
   const counts = [S.results.length, S.games.length, installed().length];
@@ -800,7 +806,7 @@ function helpModal() {
       keyHint([['u', 'atualizar'], ['U', 'atualizar tudo'], ['x', 'remover']]),
       '',
       paint(K.muted, `Projeto: ${S.root}`),
-      paint(K.muted, `Comandos de linha continuam: modux help`),
+      paint(K.muted, `Comandos de linha continuam: mdx help`),
     ],
   };
 }
@@ -928,16 +934,16 @@ function tuiExit(code = 0) {
   process.exit(code);
 }
 
-// Teste sem terminal: MODUX_TUI_SNAPSHOT="120x34" MODUX_TUI_KEYS="down,down,s:d,tab" modux ui
+// Teste sem terminal: MDX_TUI_SNAPSHOT="120x34" MDX_TUI_KEYS="down,down,s:d,tab" mdx ui
 // simula as teclas e imprime o último quadro (usado no desenvolvimento).
 async function tuiSnapshot() {
-  const [w, h] = String(process.env.MODUX_TUI_SNAPSHOT).split('x').map(Number);
+  const [w, h] = String(process.env.MDX_TUI_SNAPSHOT).split('x').map(Number);
   Object.defineProperty(process.stdout, 'columns', { value: w || 120 });
   Object.defineProperty(process.stdout, 'rows', { value: h || 34 });
   TUI_ACTIVE = true; SNAPSHOT = true;
   S.root = projectRoot(); S.lock = readLock(S.root);
   if (!loadConfig().url) S.login = { fields: ['https://moduxmarketplace.vercel.app', ''], focus: 1, err: '' }; else await tuiLoad();
-  for (const k of String(process.env.MODUX_TUI_KEYS || '').split(',').filter(Boolean)) {
+  for (const k of String(process.env.MDX_TUI_KEYS || '').split(',').filter(Boolean)) {
     if (k.startsWith('s:')) await onKey(k.slice(2), { name: k.slice(2) });
     else if (k.startsWith('t:')) for (const ch of k.slice(2)) await onKey(ch, { name: ch });
     else await onKey(undefined, { name: k, shift: false });
@@ -949,7 +955,7 @@ async function tuiSnapshot() {
 let SNAPSHOT = false;
 
 async function runTui() {
-  if (process.env.MODUX_TUI_SNAPSHOT) return tuiSnapshot();
+  if (process.env.MDX_TUI_SNAPSHOT) return tuiSnapshot();
   if (!process.stdin.isTTY || !process.stdout.isTTY) { console.log(HELP); return; }
   TUI_ACTIVE = true;
   S.root = projectRoot();
@@ -968,7 +974,7 @@ async function runTui() {
 
 // ---------- atualização do próprio CLI ----------
 const DEFAULT_URL = 'https://moduxmarketplace.vercel.app';
-const UPDATE_FILE = path.join(os.homedir(), '.modux-update.json');
+const UPDATE_FILE = path.join(os.homedir(), '.mdx-update.json');
 const newer = (a, b) => { // a > b ?
   const pa = String(a).split('.').map(Number); const pb = String(b).split('.').map(Number);
   for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
@@ -995,7 +1001,7 @@ async function upgrade(flags) {
   if (latest && !newer(latest, VERSION) && !flags.force) { console.log(`${c.green('ok')} já está na versão mais nova (${VERSION})`); return; }
   console.log(`atualizando ${VERSION} -> ${latest || '?'} …`);
   const { spawnSync } = await import('node:child_process');
-  const tgz = `${url}/cli/modux-cli.tgz`;
+  const tgz = `${url}/cli/mdx-cli.tgz`;
   if (!/^https?:\/\/[^\s"'`$&|<>^%]+$/.test(tgz)) die(`URL do servidor inválida: ${tgz}`);
   // No Windows o npm é um .cmd e precisa de shell: passa uma linha única com a URL entre aspas (já validada).
   const r = process.platform === 'win32'
@@ -1003,48 +1009,48 @@ async function upgrade(flags) {
     : spawnSync('npm', ['i', '-g', tgz], { stdio: 'inherit' });
   if (r.status !== 0) die(`npm falhou. Rode à mão: npm i -g ${tgz}`);
   try { fs.writeFileSync(UPDATE_FILE, JSON.stringify({ checkedAt: Date.now(), latest: latest || VERSION })); } catch {}
-  console.log(`${c.green('ok')} modux atualizado${latest ? ` para ${latest}` : ''}`);
+  console.log(`${c.green('ok')} mdx atualizado${latest ? ` para ${latest}` : ''}`);
 }
 
-const HELP = `${c.bold('modux')} ${VERSION} — Modux Library CLI
+const HELP = `${c.bold('mdx')} ${VERSION} — Modux Library CLI
 
-  modux                            abre a interface interativa (busca, jogos, instalar, atualizar)
+  mdx                              abre a interface interativa (busca, jogos, instalar, atualizar)
 
-  modux login <url> --guest <senha> convidado: senha da semana (vale 7 dias, só leitura)
-  modux login <url> <api-key>      com API key (de escrita para push/edit/delete)
-  modux search <termos> [--kind feature|lib] [--cat camera] [--game sell-hotdogs] [--minq 3]
-  modux games                      lista os jogos de origem (use em --game)
-  modux info <ref>                 metadata, deps, API e arquivos
-  modux files <ref>                lista os arquivos de uma variante
-  modux get <ref> <arquivo|pasta/...> [--to <pasta>]  baixa só esses arquivos (ex.: shared/Net.luau)
-  modux add <ref...> [opções]      baixa para src/<Nome> (libs em src/Libs)
+  mdx login <url> --guest <senha> convidado: senha da semana (vale 7 dias, só leitura)
+  mdx login <url> <api-key>        com API key (de escrita para push/edit/delete)
+  mdx search <termos> [--kind feature|lib] [--cat camera] [--game sell-hotdogs] [--minq 3]
+  mdx games                        lista os jogos de origem (use em --game)
+  mdx info <ref>                   metadata, deps, API e arquivos
+  mdx files <ref>                  lista os arquivos de uma variante
+  mdx get <ref> <arquivo|pasta/...> [--to <pasta>]    baixa só esses arquivos (ex.: shared/Net.luau)
+  mdx add <ref...> [opções]        baixa para src/<Nome> (libs em src/Libs)
       --deps        baixa também as dependências (variante do mesmo jogo, senão a ★)
       --force, -f   sobrescreve pasta existente
       --dir <pasta> pasta base (padrão: src)
       -v <n>        versão específica
       --docs        inclui feature.json/README.md
       --wally       adiciona ao wally.toml os packages que faltam (versões do jogo de origem)
-  modux update [Nome...]           atualiza o que está no ${LOCK}
-  modux list                       lista o que foi instalado neste projeto
-  modux remove <Nome>              apaga os arquivos instalados de uma feature
+  mdx update [Nome...]             atualiza o que está no ${LOCK}
+  mdx list                         lista o que foi instalado neste projeto
+  mdx remove <Nome>                apaga os arquivos instalados de uma feature
 
   ${c.bold('Escrita')} (precisa de API key com escrita)
-  modux push [pasta|Nome] [opções] cria a feature ou envia nova versão
+  mdx push [pasta|Nome] [opções] cria a feature ou envia nova versão
       --name <Nome> --variant <var> --kind feature|lib
       --summary "..." --category <cat> --reuse generic|adaptable|game-specific
       --quality 1-5 --project <nome> --notes "..." --config "..."
       --tags a,b   -m "changelog"   --force (nova versão mesmo sem mudança)
       --private | --public (privado: convidados não veem)
-  modux edit <ref> [--summary --category --reuse --quality --project --notes --config]
+  mdx edit <ref> [--summary --category --reuse --quality --project --notes --config]
                    [--tags a,b | --add-tag x | --rm-tag x] [--private | --public]   (campo "" volta ao original)
-  modux delete <ref> [-y]          apaga a variante e todas as versões no servidor
-  modux versions <ref>             lista versões (baixe uma com: modux add <ref> -v N)
-  modux whoami                     mostra a key em uso e o escopo
-  modux upgrade                    atualiza o próprio CLI para a versão do servidor
+  mdx delete <ref> [-y]            apaga a variante e todas as versões no servidor
+  mdx versions <ref>               lista versões (baixe uma com: mdx add <ref> -v N)
+  mdx whoami                       mostra a key em uso e o escopo
+  mdx upgrade                      atualiza o próprio CLI para a versão do servidor
 
   <ref> = id | Nome/variante | lib:Nome/variante | Nome (se só houver uma variante)
-  Ex.: modux add Camera/forge-a-sword --deps
-      modux push src/Inventory --variant meu-jogo --summary "Inventário com stacks" --category economy --tags vide,datastore`;
+  Ex.: mdx add Camera/forge-a-sword --deps
+      mdx push src/Inventory --variant meu-jogo --summary "Inventário com stacks" --category economy --tags vide,datastore`;
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
@@ -1052,7 +1058,7 @@ async function main() {
   switch (cmd) {
     case 'login': {
       const [rawUrl, key] = args;
-      if (!rawUrl || (!key && (!flags.guest || flags.guest === true))) die('uso: modux login <url> --guest <senha-da-semana>   ou   modux login <url> <api-key>');
+      if (!rawUrl || (!key && (!flags.guest || flags.guest === true))) die('uso: mdx login <url> --guest <senha-da-semana>   ou   mdx login <url> <api-key>');
       const url = rawUrl.replace(/\/$/, '');
       const cfg = { url };
       if (key) cfg.key = key;
@@ -1075,11 +1081,11 @@ async function main() {
       break;
     }
     case 'info': case 'i':
-      if (!args[0]) die('uso: modux info <ref>');
+      if (!args[0]) die('uso: mdx info <ref>');
       process.stdout.write(await call(`/ai/item/${encodeURI(args[0])}?notes=1`));
       break;
     case 'add': case 'install': {
-      if (!args.length) die('uso: modux add <ref...>');
+      if (!args.length) die('uso: mdx add <ref...>');
       const root = projectRoot();
       const lock = readLock(root);
       let failed = 0;
@@ -1129,11 +1135,11 @@ async function main() {
       break;
     }
     case 'edit': case 'e':
-      if (!args[0]) die('uso: modux edit <ref> --summary "..." ...');
+      if (!args[0]) die('uso: mdx edit <ref> --summary "..." ...');
       await edit(args[0], flags);
       break;
     case 'delete': case 'del': {
-      if (!args[0]) die('uso: modux delete <ref>');
+      if (!args[0]) die('uso: mdx delete <ref>');
       const it = await resolveItem(args[0]);
       if (!flags.yes && !(await confirm(`Apagar ${it.name}/${it.variant} e as ${it.versions.length} versões no servidor? Não dá para desfazer. [s/N] `))) { console.log('cancelado'); break; }
       await send('DELETE', `/api/items/${it.id}`);
@@ -1141,24 +1147,24 @@ async function main() {
       break;
     }
     case 'versions': case 'v': {
-      if (!args[0]) die('uso: modux versions <ref>');
+      if (!args[0]) die('uso: mdx versions <ref>');
       const it = await resolveItem(args[0]);
       console.log(c.bold(`${it.name}/${it.variant}`) + c.dim(` #${it.id}`));
       for (const v of it.versions) console.log(`  v${String(v.version).padEnd(4)} ${new Date(v.createdAt).toLocaleDateString('pt-BR')}  ${c.dim(`${v.files}f ${v.lines}L ${v.createdBy}`)}  ${v.changelog || ''}`);
       break;
     }
     case 'files': case 'f': {
-      if (!args[0]) die('uso: modux files <ref>');
+      if (!args[0]) die('uso: mdx files <ref>');
       const { item, files } = await listFiles(args[0]);
       console.log(c.bold(`${item.name}/${item.variant}`) + c.dim(` v${item.version} · ${files.length} arquivos`));
       for (const f of files) console.log(`  ${f.path.padEnd(48)} ${c.dim(`${(f.size / 1024).toFixed(1)} KB`)}`);
       console.log(c.dim(`
-baixar só alguns: modux get ${item.name}/${item.variant} <arquivo> [<arquivo>...]`));
+baixar só alguns: mdx get ${item.name}/${item.variant} <arquivo> [<arquivo>...]`));
       break;
     }
     case 'get': {
       const [ref, ...paths] = args;
-      if (!ref || !paths.length) die('uso: modux get <ref> <arquivo...> [--to <pasta>] [--force]   (veja os arquivos com: modux files <ref>)');
+      if (!ref || !paths.length) die('uso: mdx get <ref> <arquivo...> [--to <pasta>] [--force]   (veja os arquivos com: mdx files <ref>)');
       const root = projectRoot();
       const { item, files } = await listFiles(ref);
       const known = new Set(files.map((f) => f.path));
@@ -1189,6 +1195,6 @@ main()
     const cmd = process.argv[2];
     if (!process.stdout.isTTY || !cmd || ['ui', 'upgrade', 'self-update', '--version', '-V'].includes(cmd)) return;
     const v = await updateAvailable();
-    if (v) console.log(c.dim(`\nnova versão do modux: ${v} (você tem ${VERSION}). Atualize com: modux upgrade`));
+    if (v) console.log(c.dim(`\nnova versão do mdx: ${v} (você tem ${VERSION}). Atualize com: mdx upgrade`));
   })
   .catch((e) => die(e.message));

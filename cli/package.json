@@ -1,9 +1,15 @@
 {
   "name": "modux-cli",
-  "version": "1.7.0",
-  "description": "Baixa features da Modux Library para a pasta src do projeto.",
+  "version": "2.0.0",
+  "description": "mdx: CLI da Modux Library (busca e baixa features para a pasta src do projeto).",
   "type": "module",
-  "bin": { "modux": "modux.mjs" },
-  "files": ["modux.mjs"],
-  "engines": { "node": ">=18" }
+  "bin": {
+    "mdx": "mdx.mjs"
+  },
+  "files": [
+    "mdx.mjs"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
 }

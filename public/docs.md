@@ -1,6 +1,6 @@
 # Modux Library: documentação
 
-Biblioteca de sistemas prontos para jogos Roblox em Luau, no framework **Modux**. Busque uma feature, veja a API e as dependências, e baixe direto para a pasta `src/` do seu projeto com o CLI `modux`.
+Biblioteca de sistemas prontos para jogos Roblox em Luau, no framework **Modux**. Busque uma feature, veja a API e as dependências, e baixe direto para a pasta `src/` do seu projeto com o CLI `mdx`.
 
 ## Começar {#comecar}
 
@@ -18,7 +18,7 @@ Libs (Signal, Charm, Net, FSM, Promise…) são módulos de apoio que vão para 
 
 **Três níveis de variante:**
 
-- **★ Recomendada**: uma por feature. É o ponto de partida; `modux add <Nome>` sem variante instala ela.
+- **★ Recomendada**: uma por feature. É o ponto de partida; `mdx add <Nome>` sem variante instala ela.
 - **Alternativa**: outra implementação reaproveitável (mais completa, mais simples, outro estilo).
 - **~ Referência de jogo**: específica de um jogo e não recomendada (ex.: os schemas de rede `Net/tycoon-schema`). Serve de exemplo, não para plugar direto. Fica recolhida e fora da busca; ligue "Mostrar referências de jogo" nos filtros para ver.
 
@@ -32,7 +32,7 @@ Libs (Signal, Charm, Net, FSM, Promise…) são módulos de apoio que vão para 
 
 **Filtros:** tipo, qualidade mínima, categoria, reusabilidade, lado, tags e jogo. Atalho `/` foca a busca. A busca olha nome, variante, tags, categoria, jogo, resumo, API pública, módulos e dependências.
 
-**Página do item:** visão geral (README, API pública, notas, configuração), arquivos com código destacado, versões (baixe qualquer uma) e a aba "Para IA" com os endpoints prontos. Os botões **Copiar ID** e **Copiar comando** (`modux add <ID>`) ficam no topo.
+**Página do item:** visão geral (README, API pública, notas, configuração), arquivos com código destacado, versões (baixe qualquer uma) e a aba "Para IA" com os endpoints prontos. Os botões **Copiar ID** e **Copiar comando** (`mdx add <ID>`) ficam no topo.
 
 ## Acesso {#acesso}
 
@@ -46,30 +46,30 @@ Libs (Signal, Charm, Net, FSM, Promise…) são módulos de apoio que vão para 
 Arquivo único, sem dependências, Node 18+.
 
 ```
-npm i -g <site>/cli/modux-cli.tgz
-modux login <site> --guest XXXX-XXXX      # convidado (7 dias)
-modux login <site> <api-key>              # com key
+npm i -g <site>/cli/mdx-cli.tgz
+mdx login <site> --guest XXXX-XXXX      # convidado (7 dias)
+mdx login <site> <api-key>              # com key
 ```
 
-**Atualizar o CLI:** `modux upgrade` (instala a versão que o servidor distribui). O `npm update -g` não funciona porque o pacote vem de um link, não do registro do npm. O CLI avisa, no máximo uma vez por dia, quando há versão nova; a interface mostra no topo.
+**Atualizar o CLI:** `mdx upgrade` (instala a versão que o servidor distribui). O `npm update -g` não funciona porque o pacote vem de um link, não do registro do npm. O CLI avisa, no máximo uma vez por dia, quando há versão nova; a interface mostra no topo.
 
 **Buscar e baixar**
 
 | Comando | O que faz |
 |---|---|
-| `modux search <termos> [--kind feature\|lib] [--cat camera] [--game sell-hotdogs] [--minq 3]` | busca (uma linha por item) |
-| `modux games` | lista os jogos de origem (para `--game`) |
-| `modux info <ref>` | metadata, deps, API e arquivos |
-| `modux add <ref...>` | baixa para `src/` |
-| `modux update [Nome...]` | atualiza o que está no lock para a última versão |
-| `modux list` | lista o que foi instalado neste projeto |
-| `modux remove <Nome>` | apaga os arquivos instalados (e pastas vazias) |
-| `modux files <ref>` | lista os arquivos de uma variante |
-| `modux get <ref> <arquivo|pasta/>... [--to <pasta>]` | baixa só esses arquivos (ex.: `shared/Net.luau`); cópia avulsa, não entra no lock |
+| `mdx search <termos> [--kind feature\|lib] [--cat camera] [--game sell-hotdogs] [--minq 3]` | busca (uma linha por item) |
+| `mdx games` | lista os jogos de origem (para `--game`) |
+| `mdx info <ref>` | metadata, deps, API e arquivos |
+| `mdx add <ref...>` | baixa para `src/` |
+| `mdx update [Nome...]` | atualiza o que está no lock para a última versão |
+| `mdx list` | lista o que foi instalado neste projeto |
+| `mdx remove <Nome>` | apaga os arquivos instalados (e pastas vazias) |
+| `mdx files <ref>` | lista os arquivos de uma variante |
+| `mdx get <ref> <arquivo|pasta/>... [--to <pasta>]` | baixa só esses arquivos (ex.: `shared/Net.luau`); cópia avulsa, não entra no lock |
 
 Opções do `add`: `--deps` (baixa as dependências também), `--wally` (completa o `wally.toml`), `--force`/`-f` (sobrescreve pasta existente), `--dir <pasta>` (padrão `src`), `-v <n>` (versão específica), `--docs` (inclui `feature.json`/`README.md`).
 
-**Interface interativa:** `modux` sem argumentos abre a TUI: abas Buscar, Jogos e Instalados, busca ao vivo, `←/→` troca a variante, `Enter` instala, `d` com dependências, `w` com dependências e wally, `f` lista os arquivos para baixar só alguns, `e` mostra as referências de jogo, `u`/`x` atualizam/removem na aba Instalados, `?` mostra todos os atalhos.
+**Interface interativa:** `mdx` sem argumentos abre a TUI: abas Buscar, Jogos e Instalados, busca ao vivo, `←/→` troca a variante, `Enter` instala, `d` com dependências, `w` com dependências e wally, `f` lista os arquivos para baixar só alguns, `e` mostra as referências de jogo, `u`/`x` atualizam/removem na aba Instalados, `?` mostra todos os atalhos.
 
 **Onde os arquivos vão:** features em `src/<Nome>/` (client/server/shared), libs em `src/Libs/`, framework em `src/Modux/`. `feature.json` e `README.md` ficam de fora (o Rojo transformaria `.json` em ModuleScript), a não ser com `--docs`.
 
@@ -81,17 +81,17 @@ Opções do `add`: `--deps` (baixa as dependências também), `--wally` (complet
 
 | Comando | O que faz |
 |---|---|
-| `modux push [pasta\|Nome] [--name --variant --kind] [--summary --category --reuse --quality --project --notes --config] [--tags a,b] [-m "changelog"] [--force] [--private\|--public]` | cria a feature ou envia nova versão (só se algo mudou) |
-| `modux edit <ref> [mesmos campos] [--tags a,b \| --add-tag x \| --rm-tag x] [--private\|--public]` | edita metadata sem criar versão; campo `""` volta ao original |
-| `modux versions <ref>` | lista versões |
-| `modux delete <ref> [-y]` | apaga a variante e todas as versões no servidor |
-| `modux whoami` | mostra a key em uso e o escopo |
+| `mdx push [pasta\|Nome] [--name --variant --kind] [--summary --category --reuse --quality --project --notes --config] [--tags a,b] [-m "changelog"] [--force] [--private\|--public]` | cria a feature ou envia nova versão (só se algo mudou) |
+| `mdx edit <ref> [mesmos campos] [--tags a,b \| --add-tag x \| --rm-tag x] [--private\|--public]` | edita metadata sem criar versão; campo `""` volta ao original |
+| `mdx versions <ref>` | lista versões |
+| `mdx delete <ref> [-y]` | apaga a variante e todas as versões no servidor |
+| `mdx whoami` | mostra a key em uso e o escopo |
 
 ## Integração no projeto {#integracao}
 
-Baixar os arquivos é metade do trabalho. Antes de rodar, confira na página do item (ou em `modux info`):
+Baixar os arquivos é metade do trabalho. Antes de rodar, confira na página do item (ou em `mdx info`):
 
-- **Depende de → Features / Libs**: outras features e libs que o código requer. `modux add --deps` baixa todas, escolhendo para cada uma a **variante do mesmo jogo** da feature que você pediu (origem primeiro, depois cópias idênticas); se não houver, a **★ recomendada**; se ainda ficar ambíguo, avisa e você escolhe com `modux add feature:Dep/<variante>`. Dependências já instaladas (no lock) são puladas.
+- **Depende de → Features / Libs**: outras features e libs que o código requer. `mdx add --deps` baixa todas, escolhendo para cada uma a **variante do mesmo jogo** da feature que você pediu (origem primeiro, depois cópias idênticas); se não houver, a **★ recomendada**; se ainda ficar ambíguo, avisa e você escolhe com `mdx add feature:Dep/<variante>`. Dependências já instaladas (no lock) são puladas.
 - **Packages (Wally)**: `Vide`, `Charm`, `Lync`, `ProfileStore`… O `--wally` adiciona ao `wally.toml` do projeto os que faltam, na seção certa (`[dependencies]`/`[server-dependencies]`), com a versão usada no jogo de origem. Nunca sobrescreve uma linha que já existe. Depois rode `wally install`. Sem `--wally`, o CLI não mexe no `wally.toml`.
 - **Settings**: arquivos de `src/Shared/Settings` que a feature lê. Se não vieram junto, crie ou copie.
 - **Assets**: modelos, animações e sons referenciados (ex.: `ReplicatedStorage.Assets.X`). IDs de asset só funcionam no place do dono: reenvie ao portar.
@@ -121,7 +121,7 @@ Texto plano, uma linha por item, para gastar o mínimo de tokens. Guia público 
 <!-- admin -->
 
 - **Enviar**: botão "Enviar" aceita `.zip` ou pasta (arraste ou escolha). Entende uma variante (pasta com `client/server/shared` ou `feature.json`), `<Nome>/<variante>` ou a biblioteca inteira (`Features/` + `Libs/`). Conteúdo igual é ignorado; mudança vira **nova versão** e as antigas continuam baixáveis.
-- **Nova versão** de um item: botão na página dele, ou `modux push`.
+- **Nova versão** de um item: botão na página dele, ou `mdx push`.
 - **Editar**: tags, resumo, categoria, reusabilidade, qualidade e **visibilidade** (pública ou privada). Edições sobrevivem a novos uploads.
 - **Privado**: some para convidados em todas as rotas (site, API, download, CLI). Use para código com IDs reais ou licença pendente. No servidor, `node scripts/scan-sensitive.js --apply` marca automaticamente o que tiver IDs de grupo, universe, produtos, passes e admins.
 - **API keys** ("API para IA"): gere keys de leitura ou de escrita (marque "Escrita"). A key aparece uma vez só. Revogue quando quiser. Keys só são criadas pelo site, nunca pelo CLI.
@@ -133,14 +133,14 @@ Texto plano, uma linha por item, para gastar o mínimo de tokens. Guia público 
 
 **"ref ambígua"**: existe mais de uma variante (ou uma feature e uma lib com o mesmo nome). Use o ID completo: `Camera/shake`, `lib:Net/match-schema` ou o id numérico.
 
-**401 / "precisa entrar"**: a senha da semana mudou ou o acesso de 7 dias expirou. No site, entre de novo; no CLI, `modux login <site> --guest <senha-nova>`.
+**401 / "precisa entrar"**: a senha da semana mudou ou o acesso de 7 dias expirou. No site, entre de novo; no CLI, `mdx login <site> --guest <senha-nova>`.
 
 **"esta API key é só leitura"**: `push`, `edit` e `delete` pedem key de escrita.
 
 **"pulado … já existe"**: a pasta já existe e não foi instalada pelo CLI. Use `--force` para sobrescrever.
 
-**Upload grande falha pelo domínio da Vercel**: a Vercel limita o tamanho do que repassa. Use `modux push` ou o endereço direto do servidor.
+**Upload grande falha pelo domínio da Vercel**: a Vercel limita o tamanho do que repassa. Use `mdx push` ou o endereço direto do servidor.
 
 **Scripts `.sh` quebrando no Windows (`$'\r'`)**: o Git converteu para CRLF. O repositório força LF via `.gitattributes`; rode `git add --renormalize .` se precisar.
 
-**Dependência instalada na variante errada**: `modux remove <Dep>` e depois `modux add feature:<Dep>/<variante-certa>`.
+**Dependência instalada na variante errada**: `mdx remove <Dep>` e depois `mdx add feature:<Dep>/<variante-certa>`.
