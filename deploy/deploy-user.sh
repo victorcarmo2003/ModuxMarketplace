@@ -48,5 +48,5 @@ systemctl --user enable modux >/dev/null 2>&1
 systemctl --user restart modux
 sleep 2
 systemctl --user is-active modux
-curl -fsS -o /dev/null -w "local http %{http_code}\n" "http://127.0.0.1:$PORT/llms.txt"
+curl -fsS -o /dev/null -w "local http %{http_code}\n" "http://127.0.0.1:$PORT/robots.txt"
 REMOTE
