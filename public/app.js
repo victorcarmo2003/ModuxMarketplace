@@ -495,7 +495,6 @@ function emptyCatalog() {
 function renderHomePage(genre) {
   const wrap = h('div', { class: 'wrap' });
   $view.append(wrap);
-  if (!state.items.length) { wrap.append(emptyCatalog()); return; }
   const g = genre && genreBySlug(genre);
   if (g) {
     const games = state.games.filter((x) => x.genre === g.slug);
@@ -512,13 +511,14 @@ function renderHomePage(genre) {
   setKids(wrap,
     h('section', { class: 'home-hero' },
       h('h1', {}, 'Sistemas prontos para o seu ', h('span', {}, 'jogo Roblox')),
-      h('p', {}, `${feats} features de ${state.games.length} jogos. Escolha um gênero, abra um jogo e instale o que precisar com o mdx.`)),
+      h('p', {}, feats ? `${feats} features de ${state.games.length} jogos. Escolha um gênero, abra um jogo e instale o que precisar com o mdx.`
+        : 'Escolha um gênero, abra um jogo e instale o que precisar com o mdx.')),
     h('section', { class: 'section' },
       h('div', { class: 'section-head' }, h('div', {}, h('h2', {}, 'Gêneros'), h('p', {}, 'Por onde você quer começar?'))),
       h('div', { class: 'genres' }, state.genres.filter((x) => x.image).map(genreCard))),
     h('section', { class: 'section' },
       h('div', { class: 'section-head' }, h('div', {}, h('h2', {}, 'Jogos'), h('p', {}, 'Abra um jogo para ver todos os sistemas que saíram dele.')), h('a', { href: '#/games' }, 'ver por gênero →')),
-      h('div', { class: 'games-grid' }, state.games.map(gameCard))));
+      state.games.length ? h('div', { class: 'games-grid' }, state.games.map(gameCard)) : emptyCatalog()));
 }
 
 function renderGamesPage() {
