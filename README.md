@@ -69,7 +69,29 @@ A variante padrão do push é o nome da pasta do projeto. Gerenciar API keys fic
 Grava `modux.lock.json` na raiz do projeto (versão e arquivos instalados) para `update`/`remove`.
 `feature.json`/`README.md` não vão para `src` (use `--docs` se quiser).
 
-## Deploy (VM)
+## Deploy atual (VM sem root)
+
+Rodando como serviço systemd **de usuário** (sem sudo), porque a porta 80 da VM já é do relayvm:
+
+- Node em `~/.local/node`, app em `~/modux/app`, dados em `~/modux/data`, porta **8080**
+- `loginctl enable-linger` ativo, então sobe sozinho no boot
+- Atualizar: `bash deploy/deploy-user.sh` (envia o `HEAD` do git, roda `npm ci` e reinicia)
+- Logs: `ssh hakor@<ip> journalctl --user -u modux -f`
+- Criar admin: `ssh -t hakor@<ip> "cd ~/modux/app && DATA_DIR=~/modux/data ~/.local/node/bin/node scripts/user.js add <nome>"`
+
+Quando houver domínio, adicione um bloco no `/etc/caddy/Caddyfile` (precisa de sudo) e troque `COOKIE_SECURE=1 TRUST_PROXY=1`:
+
+```
+modux.seudominio.com {
+  encode zstd gzip
+  request_body {
+    max_size 350MB
+  }
+  reverse_proxy 127.0.0.1:8080
+}
+```
+
+## Deploy com root (VM limpa)
 
 ```bash
 scp deploy/setup-vm.sh user@host:/tmp/ && ssh user@host 'sudo bash /tmp/setup-vm.sh [dominio]'
