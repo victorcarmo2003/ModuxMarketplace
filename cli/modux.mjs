@@ -4,11 +4,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline/promises';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const CONFIG = path.join(os.homedir(), '.modux.json');
 const LOCK = 'modux.lock.json';
 const DOC_FILES = new Set(['feature.json', 'lib.json', 'README.md', 'LIBRARY.md']);
+const IGNORE = new Set(['.git', 'node_modules', '.DS_Store', 'Thumbs.db', '__MACOSX']);
+const VALUE_FLAGS = ['dir', 'v', 'kind', 'cat', 'minq', 'limit', 'reuse', 'name', 'variant', 'summary', 'category', 'quality', 'project', 'notes', 'config', 'tags', 'add-tag', 'rm-tag', 'changelog'];
+const META_FLAGS = { summary: 'summary', category: 'category', reuse: 'reusability', quality: 'quality', project: 'project', notes: 'notes', config: 'config' };
 
 const c = process.stdout.isTTY && !process.env.NO_COLOR
   ? { dim: (s) => `\x1b[2m${s}\x1b[0m`, green: (s) => `\x1b[32m${s}\x1b[0m`, yellow: (s) => `\x1b[33m${s}\x1b[0m`, red: (s) => `\x1b[31m${s}\x1b[0m`, bold: (s) => `\x1b[1m${s}\x1b[0m` }
@@ -23,10 +27,12 @@ function parseArgs(argv) {
     if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split('=');
       if (v !== undefined) flags[k] = v;
-      else if (argv[i + 1] && !argv[i + 1].startsWith('-') && ['dir', 'v', 'kind', 'cat', 'minq', 'limit', 'reuse'].includes(k)) flags[k] = argv[++i];
+      else if (argv[i + 1] !== undefined && !argv[i + 1].startsWith('--') && VALUE_FLAGS.includes(k)) flags[k] = argv[++i];
       else flags[k] = true;
     } else if (a === '-f') flags.force = true;
     else if (a === '-v') flags.v = argv[++i];
+    else if (a === '-m') flags.changelog = argv[++i];
+    else if (a === '-y') flags.yes = true;
     else args.push(a);
   }
   return { args, flags };
@@ -48,6 +54,44 @@ ${body}use o id, feature:Nome/variante ou lib:Nome/variante`);
   if (res.status === 401) die('API key inválida. Gere outra no site (API para IA) e rode modux login.');
   if (!res.ok) throw new Error(typeof body === "string" && body.trim() ? body.trim() : String(res.status));
   return body;
+}
+
+// Requisições JSON/multipart para a API do site.
+async function send(method, p, body) {
+  const { url, key } = loadConfig();
+  if (!url || !key) die('rode primeiro: modux login <url> <api-key>');
+  const isForm = body instanceof FormData;
+  const res = await fetch(url.replace(/\/$/, '') + p, {
+    method,
+    headers: { authorization: `Bearer ${key}`, ...(body && !isForm ? { 'content-type': 'application/json' } : {}) },
+    body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 300) throw new Error(`ref ambígua: ${data.candidates.map((x) => `${x.kind}:${x.ref} (#${x.id})`).join(', ')}`);
+  if (res.status === 401) die('API key inválida. Gere outra no site (API para IA) e rode modux login.');
+  if (!res.ok) throw new Error(data.error || String(res.status));
+  return data;
+}
+
+const resolveItem = (ref) => send('GET', `/api/ref/${encodeURI(ref)}`);
+
+function walk(dir, base = dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (IGNORE.has(e.name)) continue;
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p, base, out);
+    else if (e.isFile()) out.push(path.relative(base, p).split(path.sep).join('/'));
+  }
+  return out;
+}
+
+const slug = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+function metaFlags(flags) {
+  const o = {};
+  for (const [f, k] of Object.entries(META_FLAGS)) if (flags[f] !== undefined && flags[f] !== true) o[k] = flags[f];
+  if (flags.cat && !flags.category) o.category = flags.cat;
+  return o;
 }
 
 // Sobe até achar a raiz do projeto (default.project.json, wally.toml, .git ou src/).
@@ -122,6 +166,88 @@ async function install(ref, flags, root, lock, seen = new Set()) {
   }
 }
 
+// Envia uma pasta/arquivo local como feature nova ou nova versão.
+async function push(target, flags, root, lock) {
+  const entryKey = target && (lock[target] ? target : Object.keys(lock).find((k) => k.split(':')[1] === target));
+  const entry = entryKey ? lock[entryKey] : null;
+  let kind; let name; let variant; let base; let files;
+
+  if (entry) {
+    // Algo instalado pelo CLI: reenvia os arquivos dele.
+    kind = entryKey.split(':')[0];
+    [name, variant] = entry.ref.split('/');
+    base = path.join(root, entry.path);
+    if (kind === 'lib') {
+      const tops = [...new Set(entry.files.map((f) => f.split('/')[0]))].filter((t) => fs.existsSync(path.join(base, t)));
+      files = tops.flatMap((t) => (fs.statSync(path.join(base, t)).isDirectory() ? walk(path.join(base, t), base) : [t]));
+    } else files = walk(base);
+  } else {
+    let p = target ? path.resolve(target) : process.cwd();
+    if (target && !fs.existsSync(p)) {
+      const src = path.join(root, flags.dir || 'src');
+      const guess = [path.join(src, target), path.join(src, 'Libs', target), path.join(src, 'Libs', target + '.luau')].find((x) => fs.existsSync(x));
+      if (!guess) throw new Error(`não achei "${target}" (nem em ${flags.dir || 'src'}/)`);
+      p = guess;
+    }
+    const isLib = flags.kind ? flags.kind === 'lib' : p.split(path.sep).includes('Libs');
+    kind = isLib ? 'lib' : 'feature';
+    name = path.basename(p).replace(/\.(luau|lua)$/, '');
+    const stat = fs.statSync(p);
+    if (isLib) {
+      // Libs guardam a pasta/arquivo da lib dentro da variante (src/Libs/<Nome>/... ou src/Libs/<Nome>.luau).
+      base = path.dirname(p);
+      files = stat.isDirectory() ? walk(p, base) : [path.basename(p)];
+    } else {
+      if (!stat.isDirectory()) throw new Error('feature precisa ser uma pasta (client/server/shared)');
+      base = p; files = walk(p);
+    }
+  }
+  name = flags.name || name;
+  variant = slug(flags.variant || variant || path.basename(root)) || 'default';
+  if (!files.length) throw new Error('nenhum arquivo para enviar');
+
+  const fd = new FormData();
+  fd.append('root', '1');
+  fd.append('kind', kind);
+  fd.append('name', name);
+  fd.append('variant', variant);
+  if (flags.changelog) fd.append('changelog', String(flags.changelog));
+  if (flags.tags && flags.tags !== true) fd.append('tags', String(flags.tags));
+  if (flags.force) fd.append('force', '1');
+  for (const [k, v] of Object.entries(metaFlags(flags))) fd.append(k, String(v));
+  for (const f of files) fd.append('files', new Blob([fs.readFileSync(path.join(base, f))]), f);
+
+  const { results } = await send('POST', '/api/upload', fd);
+  const r = results[0];
+  if (!r || r.status === 'empty') throw new Error('servidor não encontrou arquivos válidos');
+  const label = { created: c.green('criado '), updated: c.green('nova v '), unchanged: c.dim('igual  ') }[r.status] || r.status;
+  console.log(`${label} ${c.bold(name)}/${variant} ${c.dim(`v${r.version} (#${r.id}, ${files.length} ${files.length === 1 ? 'arquivo' : 'arquivos'})`)}`);
+  const rel = path.relative(root, base).split(path.sep).join('/');
+  lock[`${kind}:${name}`] = { ref: `${name}/${variant}`, id: r.id, version: r.version, path: rel || '.', files };
+}
+
+async function edit(ref, flags) {
+  const item = await resolveItem(ref);
+  const body = { overrides: metaFlags(flags) };
+  if ((flags.tags !== undefined && flags.tags !== true) || flags['add-tag'] || flags['rm-tag']) {
+    let tags = flags.tags !== undefined && flags.tags !== true ? String(flags.tags).split(',') : item.tags;
+    if (flags['add-tag']) tags = [...tags, ...String(flags['add-tag']).split(',')];
+    if (flags['rm-tag']) { const rm = String(flags['rm-tag']).split(',').map((t) => t.trim()); tags = tags.filter((t) => !rm.includes(t.trim())); }
+    body.tags = tags.map((t) => t.trim()).filter(Boolean);
+  }
+  if (!Object.keys(body.overrides).length && !body.tags) throw new Error('nada para editar (use --summary, --category, --reuse, --quality, --project, --notes, --config, --tags, --add-tag, --rm-tag)');
+  const it = await send('PATCH', `/api/items/${item.id}`, body);
+  console.log(`${c.green('editado')} ${c.bold(it.name)}/${it.variant} ${c.dim(`${it.category} · ${it.reusability} · q${it.quality} · tags: ${it.tags.join(', ') || '-'}`)}`);
+}
+
+async function confirm(q) {
+  if (!process.stdin.isTTY) return false;
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const a = await rl.question(q);
+  rl.close();
+  return /^(s|sim|y|yes)$/i.test(a.trim());
+}
+
 // Apaga pastas que ficaram vazias depois de remover arquivos.
 function pruneEmpty(dir) {
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return;
@@ -144,8 +270,21 @@ const HELP = `${c.bold('modux')} ${VERSION} — Modux Library CLI
   modux list                       lista o que foi instalado neste projeto
   modux remove <Nome>              apaga os arquivos instalados de uma feature
 
+  ${c.bold('Escrita')} (precisa de API key com escrita)
+  modux push [pasta|Nome] [opções] cria a feature ou envia nova versão
+      --name <Nome> --variant <var> --kind feature|lib
+      --summary "..." --category <cat> --reuse generic|adaptable|game-specific
+      --quality 1-5 --project <nome> --notes "..." --config "..."
+      --tags a,b   -m "changelog"   --force (nova versão mesmo sem mudança)
+  modux edit <ref> [--summary --category --reuse --quality --project --notes --config]
+                   [--tags a,b | --add-tag x | --rm-tag x]   (campo "" volta ao original)
+  modux delete <ref> [-y]          apaga a variante e todas as versões no servidor
+  modux versions <ref>             lista versões (baixe uma com: modux add <ref> -v N)
+  modux whoami                     mostra a key em uso e o escopo
+
   <ref> = id | Nome/variante | lib:Nome/variante | Nome (se só houver uma variante)
-  Ex.: modux add Camera/forge-a-sword --deps`;
+  Ex.: modux add Camera/forge-a-sword --deps
+      modux push src/Inventory --variant meu-jogo --summary "Inventário com stacks" --category economy --tags vide,datastore`;
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
@@ -210,6 +349,36 @@ async function main() {
       delete lock[key];
       writeLock(root, lock);
       console.log(`removido ${e.ref}`);
+      break;
+    }
+    case 'push': {
+      const root = projectRoot();
+      const lock = readLock(root);
+      try { await push(args[0], flags, root, lock); } finally { writeLock(root, lock); }
+      break;
+    }
+    case 'edit': case 'e':
+      if (!args[0]) die('uso: modux edit <ref> --summary "..." ...');
+      await edit(args[0], flags);
+      break;
+    case 'delete': case 'del': {
+      if (!args[0]) die('uso: modux delete <ref>');
+      const it = await resolveItem(args[0]);
+      if (!flags.yes && !(await confirm(`Apagar ${it.name}/${it.variant} e as ${it.versions.length} versões no servidor? Não dá para desfazer. [s/N] `))) { console.log('cancelado'); break; }
+      await send('DELETE', `/api/items/${it.id}`);
+      console.log(`apagado ${it.name}/${it.variant}`);
+      break;
+    }
+    case 'versions': case 'v': {
+      if (!args[0]) die('uso: modux versions <ref>');
+      const it = await resolveItem(args[0]);
+      console.log(c.bold(`${it.name}/${it.variant}`) + c.dim(` #${it.id}`));
+      for (const v of it.versions) console.log(`  v${String(v.version).padEnd(4)} ${new Date(v.createdAt).toLocaleDateString('pt-BR')}  ${c.dim(`${v.files}f ${v.lines}L ${v.createdBy}`)}  ${v.changelog || ''}`);
+      break;
+    }
+    case 'whoami': {
+      const w = await send('GET', '/api/whoami');
+      console.log(`${w.name} (${w.type}) escopo: ${w.scope === 'write' ? c.green('escrita') : 'leitura'} -> ${loadConfig().url}`);
       break;
     }
     case '--version': case '-V': console.log(VERSION); break;

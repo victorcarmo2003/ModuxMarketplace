@@ -54,6 +54,7 @@ export function analyze(dir) {
 /** Descobre variantes (feature/lib) dentro de uma pasta enviada. */
 export function detectVariants(uploadRoot, hints = {}) {
   let root = uploadRoot;
+  if (hints.asRoot && hints.name) return [describeVariant(uploadRoot, hints, uploadRoot)];
   // Desce por pastas-envelope (uma única subpasta e nenhum arquivo).
   for (let i = 0; i < 4; i++) {
     const entries = fs.readdirSync(root, { withFileTypes: true }).filter((e) => !IGNORE.has(e.name));
@@ -162,7 +163,12 @@ export function importVariant(v, { changelog = '', user = 'system', force = fals
     const last = db.prepare('SELECT hash FROM versions WHERE item_id = ? AND version = ?').get(item.id, item.latest);
     if (last?.hash === stats.hash) return { status: 'unchanged', id: item.id, name: v.name, variant: v.variant, version: item.latest };
   }
-  const meta = normalizeMeta(v, stats);
+  let meta = normalizeMeta(v, stats);
+  // Sem feature.json na nova versão: mantém a documentação anterior, só atualiza os números.
+  if (item && !v.json) {
+    const prev = JSON.parse(item.meta);
+    meta = { ...prev, sides: meta.sides, files: meta.files, lines: meta.lines, size: meta.size };
+  }
   const t = now();
   if (!item) {
     const short = (t) => String(t).split(/[\s(]/)[0].trim();

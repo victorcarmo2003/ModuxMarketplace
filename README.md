@@ -51,6 +51,21 @@ modux add Camera/forge-a-sword --deps   # src/Camera (+ deps da mesma variante);
 modux search inventory | modux info <ref> | modux update | modux list | modux remove <Nome>
 ```
 
+Com uma key **de escrita** (marque "Escrita" ao gerar no site, ou `npm run apikey -- add <nome> --write`), o CLI faz tudo que o site faz:
+
+```bash
+modux push src/Inventory --variant meu-jogo --summary "Inventário com stacks" \
+  --category economy --reuse generic --quality 4 --tags vide,datastore -m "primeira versão"
+modux push Inventory -m "corrige stacks"        # nova versão (só se algo mudou; --force para forçar)
+modux push src/Libs/Ring --summary "Ring buffer" # libs: pasta ou arquivo dentro de src/Libs
+modux edit Inventory/meu-jogo --add-tag ui --rm-tag datastore --quality 5
+modux versions Inventory/meu-jogo
+modux delete Inventory/meu-jogo                 # pede confirmação (-y pula)
+modux whoami
+```
+
+A variante padrão do push é o nome da pasta do projeto. Gerenciar API keys fica só no site (uma key vazada não cria outras).
+
 Grava `modux.lock.json` na raiz do projeto (versão e arquivos instalados) para `update`/`remove`.
 `feature.json`/`README.md` não vão para `src` (use `--docs` se quiser).
 

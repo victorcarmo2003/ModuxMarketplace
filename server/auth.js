@@ -46,10 +46,11 @@ export function logout(req, res) {
   res.clearCookie(COOKIE, { path: '/' });
 }
 
-export function createApiKey(name) {
+// scope: 'read' (busca/download) ou 'write' (também envia, edita e apaga features).
+export function createApiKey(name, scope = 'read') {
   const key = 'mx_' + crypto.randomBytes(24).toString('base64url');
-  db.prepare('INSERT INTO api_keys (name, key_hash, prefix, created_at) VALUES (?, ?, ?, ?)')
-    .run(String(name || 'key').slice(0, 60), sha(key), key.slice(0, 8), now());
+  db.prepare('INSERT INTO api_keys (name, key_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)')
+    .run(String(name || 'key').slice(0, 60), sha(key), key.slice(0, 8), now(), scope === 'write' ? 'write' : 'read');
   return key;
 }
 
@@ -65,7 +66,7 @@ export function identify(req, _res, next) {
   }
   const auth = req.headers.authorization || '';
   if (!req.user && auth.startsWith('Bearer ')) {
-    const k = db.prepare('SELECT id, name FROM api_keys WHERE key_hash = ?').get(sha(auth.slice(7).trim()));
+    const k = db.prepare('SELECT id, name, scope FROM api_keys WHERE key_hash = ?').get(sha(auth.slice(7).trim()));
     if (k) {
       req.apiKey = k;
       db.prepare('UPDATE api_keys SET last_used = ? WHERE id = ?').run(now(), k.id);
@@ -79,10 +80,19 @@ export function requireRead(req, res, next) {
   res.status(401).type('text/plain').send('401 unauthorized. Send header: Authorization: Bearer <api key>\n');
 }
 
+// Só sessão de admin (ex.: gerenciar API keys).
 export function requireAdmin(req, res, next) {
   if (req.user?.role === 'admin') return next();
   res.status(req.user ? 403 : 401).json({ error: req.user ? 'admin only' : 'login required' });
 }
+
+// Admin logado ou API key com escopo de escrita (CLI: push/edit/delete).
+export function requireWrite(req, res, next) {
+  if (req.user?.role === 'admin' || req.apiKey?.scope === 'write') return next();
+  res.status(req.user || req.apiKey ? 403 : 401).json({ error: req.apiKey ? 'esta API key é só leitura; gere uma com escrita no site' : 'login required' });
+}
+
+export const actorName = (req) => req.user?.username || (req.apiKey ? `key:${req.apiKey.name}` : 'system');
 
 // Mutações do site exigem um header customizado: outro site não consegue enviá-lo sem preflight CORS.
 export function csrf(req, res, next) {

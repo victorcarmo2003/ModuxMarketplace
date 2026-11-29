@@ -7,11 +7,11 @@ import multer from 'multer';
 import { config, tmpDir } from './config.js';
 import { db } from './db.js';
 import {
-  identify, requireRead, requireAdmin, csrf, login, logout, setSessionCookie, loginLimiter, createApiKey,
+  identify, requireRead, requireAdmin, requireWrite, actorName, csrf, login, logout, setSessionCookie, loginLimiter, createApiKey,
 } from './auth.js';
 import {
   allItems, getItem, versionsOf, readDoc, versionDir, walkFiles, safeFile, zipVersion, bumpDownloads,
-  detectVariants, importVariant, extractZip, deleteItem, updateItem,
+  detectVariants, importVariant, extractZip, deleteItem, updateItem, resolveRef,
 } from './library.js';
 import { ai, llmsTxt } from './ai.js';
 import { cliTarball, cliScriptPath } from './clipack.js';
@@ -103,13 +103,13 @@ app.get('/api/items/:id/download', requireRead, (req, res) => {
   res.type('application/zip').send(zipVersion(item, v));
 });
 
-app.patch('/api/items/:id', requireAdmin, (req, res) => {
+app.patch('/api/items/:id', requireWrite, (req, res) => {
   const item = updateItem(req.params.id, req.body || {});
   if (!item) return res.status(404).json({ error: 'not found' });
   res.json(item);
 });
 
-app.delete('/api/items/:id', requireAdmin, (req, res) => {
+app.delete('/api/items/:id', requireWrite, (req, res) => {
   if (!getItem(req.params.id)) return res.status(404).json({ error: 'not found' });
   deleteItem(req.params.id);
   res.json({ ok: true });
@@ -122,7 +122,7 @@ const upload = multer({
   limits: { fileSize: config.maxUploadMB * 1e6, files: 30000, fieldSize: 1e6 },
 });
 
-app.post('/api/upload', requireAdmin, upload.any(), (req, res) => {
+app.post('/api/upload', requireWrite, upload.any(), (req, res) => {
   const work = path.join(tmpDir(), crypto.randomBytes(8).toString('hex'));
   fs.mkdirSync(work, { recursive: true });
   try {
@@ -145,14 +145,20 @@ app.post('/api/upload', requireAdmin, upload.any(), (req, res) => {
     const hints = {};
     for (const k of ['kind', 'name', 'variant']) if (b[k]) hints[k] = String(b[k]).trim();
     if (hints.kind && !['feature', 'lib'].includes(hints.kind)) delete hints.kind;
+    // root=1: a raiz enviada já é a variante (usado pelo CLI; não desce em pastas-envelope).
+    hints.asRoot = b.root === '1';
     const variants = detectVariants(work, hints);
     if (!variants.length) {
       return res.status(400).json({ error: 'Nenhuma feature encontrada. Envie uma pasta com feature.json/lib.json ou client/server/shared, ou informe o nome.' });
     }
     const tags = String(b.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
     const results = variants.map((v) => importVariant(v, {
-      changelog: String(b.changelog || '').slice(0, 4000), user: req.user.username, force: b.force === '1', tags,
+      changelog: String(b.changelog || '').slice(0, 4000), user: actorName(req), force: b.force === '1', tags,
     }));
+    // Metadata enviada junto (CLI/site) vira override do item, mesmo que os arquivos não tenham mudado.
+    const overrides = {};
+    for (const k of ['summary', 'category', 'reusability', 'quality', 'project', 'notes', 'config']) if (b[k] != null && b[k] !== '') overrides[k] = b[k];
+    if (Object.keys(overrides).length) for (const r of results) if (r.id) updateItem(r.id, { overrides });
     res.json({ results });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -161,11 +167,22 @@ app.post('/api/upload', requireAdmin, upload.any(), (req, res) => {
   }
 });
 
-// ---------- API keys ----------
-app.get('/api/keys', requireAdmin, (_req, res) => {
-  res.json(db.prepare('SELECT id, name, prefix, created_at AS createdAt, last_used AS lastUsed FROM api_keys ORDER BY id DESC').all());
+// Resolve uma ref (id, Nome/variante, lib:Nome/variante) para o item completo + versões. Usado pelo CLI.
+app.get('/api/ref/*ref', requireRead, (req, res) => {
+  const { item, candidates } = resolveRef([req.params.ref].flat().join('/'));
+  if (!item) return res.status(candidates?.length ? 300 : 404).json({ error: candidates?.length ? 'ambiguous' : 'not found', candidates: (candidates || []).map((i) => ({ id: i.id, kind: i.kind, ref: `${i.name}/${i.variant}` })) });
+  res.json({ ...item, versions: versionsOf(item.id) });
 });
-app.post('/api/keys', requireAdmin, (req, res) => res.json({ key: createApiKey(req.body?.name) }));
+
+app.get('/api/whoami', requireRead, (req, res) => {
+  res.json(req.user ? { type: 'user', name: req.user.username, scope: 'write' } : { type: 'key', name: req.apiKey.name, scope: req.apiKey.scope });
+});
+
+// ---------- API keys (só pela sessão do site) ----------
+app.get('/api/keys', requireAdmin, (_req, res) => {
+  res.json(db.prepare('SELECT id, name, prefix, scope, created_at AS createdAt, last_used AS lastUsed FROM api_keys ORDER BY id DESC').all());
+});
+app.post('/api/keys', requireAdmin, (req, res) => res.json({ key: createApiKey(req.body?.name, req.body?.scope) }));
 app.delete('/api/keys/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM api_keys WHERE id = ?').run(Number(req.params.id));
   res.json({ ok: true });

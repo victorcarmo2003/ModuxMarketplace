@@ -403,6 +403,11 @@ function openCli() {
       'modux add <ref> [--deps]    baixar para src/',
       'modux update                atualizar tudo do lock',
       'modux list | remove <Nome>',
+      '',
+      'Com key de escrita:',
+      'modux push src/<Nome> --variant <var> --summary "..." --tags a,b',
+      'modux edit <ref> --quality 4 --add-tag vide',
+      'modux versions <ref> | delete <ref>',
     ].join('\n'))),
     h('div', { class: 'btns' },
       h('a', { class: 'btn ghost', href: '#/keys', onclick: () => document.querySelector('.modal-bg')?.remove() }, svg(ICON.key, 15), 'Gerar key'),
@@ -528,6 +533,7 @@ async function renderKeys() {
   const isAdmin = state.me.role === 'admin';
   const keys = isAdmin ? await api('/api/keys') : [];
   const nameIn = h('input', { class: 'input', placeholder: 'Nome (ex.: claude-code)', style: 'max-width:260px' });
+  const writeIn = h('input', { type: 'checkbox' });
   const created = h('div');
   const base = location.origin;
   main.replaceChildren(
@@ -537,9 +543,11 @@ async function renderKeys() {
     h('div', { class: 'box' }, h('h4', {}, 'Exemplo'),
       h('pre', { class: 'md' }, h('code', {}, `curl -H "Authorization: Bearer mx_..." "${base}/ai/search?q=inventory&limit=10"\ncurl -H "Authorization: Bearer mx_..." "${base}/ai/item/Inventory/sell-hotdogs"`))),
     isAdmin && h('div', { class: 'box' }, h('h4', {}, 'Nova key'),
-      h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, nameIn, h('button', {
+      h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, nameIn,
+        h('label', { class: 'muted', style: 'display:inline-flex;gap:6px;align-items:center;font-size:13px', title: 'Permite modux push, edit e delete' }, writeIn, 'Escrita (push/edit/delete)'),
+        h('button', {
         class: 'btn primary', onclick: async () => {
-          const r = await api('/api/keys', { method: 'POST', body: { name: nameIn.value || 'agent' } });
+          const r = await api('/api/keys', { method: 'POST', body: { name: nameIn.value || 'agent', scope: writeIn.checked ? 'write' : 'read' } });
           created.replaceChildren(h('p', { class: 'muted' }, 'Copie agora, ela não aparece de novo:'), h('div', { class: 'keybox' }, r.key));
           navigator.clipboard.writeText(r.key).then(() => toast('Key copiada'), () => {});
           setTimeout(() => renderKeysList(), 0);
@@ -552,7 +560,8 @@ async function renderKeys() {
     if (!box) return;
     box.replaceChildren(h('h4', {}, 'Keys ativas'), !list.length ? h('p', { class: 'muted' }, 'Nenhuma.')
       : h('div', { class: 'versions' }, list.map((k) => h('div', { class: 'version' },
-        h('div', {}, h('b', {}, k.name), ' ', h('span', { class: 'mono faint' }, k.prefix + '…'),
+        h('div', {}, h('b', {}, k.name), ' ', h('span', { class: 'mono faint' }, k.prefix + '…'), ' ',
+          h('span', { class: `chip ${k.scope === 'write' ? 'S' : ''}` }, k.scope === 'write' ? 'escrita' : 'leitura'),
           h('div', { class: 'faint', style: 'font-size:12px' }, `criada ${fmtDate(k.createdAt)} · ${k.lastUsed ? 'usada ' + fmtDate(k.lastUsed) : 'nunca usada'}`)),
         h('button', { class: 'btn danger sm', onclick: async () => { if (confirm(`Revogar a key "${k.name}"?`)) { await api(`/api/keys/${k.id}`, { method: 'DELETE' }); renderKeysList(); } } }, 'Revogar')))));
   };

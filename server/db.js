@@ -38,4 +38,8 @@ CREATE TABLE IF NOT EXISTS versions (
 );
 `);
 
+// Migrações simples (colunas adicionadas depois da primeira versão).
+const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+if (!cols('api_keys').includes('scope')) db.exec("ALTER TABLE api_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'read'");
+
 export const now = () => Date.now();
