@@ -13,9 +13,9 @@ const reuseCode = { generic: 'G', adaptable: 'A', 'game-specific': 'S' };
 
 // Linha compacta: id kind Nome/variante cat reuse qN NL | resumo
 function line(i, full) {
-  return `${i.id} ${i.kind === 'lib' ? 'L' : 'F'} ${i.name}/${i.variant} ${i.category} ${reuseCode[i.reusability] || '?'} q${i.quality || 0} ${i.lines}L | ${cut(i.summary, full ? 0 : 110)}`;
+  return `${i.id} ${i.kind === 'lib' ? 'L' : 'F'} ${i.name}/${i.variant}${i.recommended ? '*' : ''} ${i.category} ${reuseCode[i.reusability] || '?'} q${i.quality || 0} ${i.lines}L | ${cut(i.summary, full ? 0 : 110)}`;
 }
-const HEADER = '# id kind(F=feature,L=lib) Name/variant category reuse(G=generic,A=adaptable,S=game-specific) quality lines | summary';
+const HEADER = '# id kind(F=feature,L=lib) Name/variant(*=recommended) category reuse(G=generic,A=adaptable,S=game-specific) quality lines | summary';
 
 function sendList(req, res, items, defLimit = 25) {
   const limit = Math.min(Number(req.query.limit) || defLimit, 1000);
@@ -85,7 +85,9 @@ ai.get('/item/*ref', requireRead, withItem((req, res, i, v) => {
   if (i.config) out.push(`config: ${cut(i.config)}`);
   if (i.notes && req.query.notes !== '0') out.push(`notes: ${cut(i.notes)}`);
   const sibs = allItems(req).filter((x) => x.name === i.name && x.kind === i.kind && x.id !== i.id);
-  if (sibs.length) out.push(`other variants: ${sibs.map((x) => `${x.variant}#${x.id} q${x.quality}`).join(', ')}`);
+  if (i.recommended || i.reason) out.push(`variant: ${i.recommended ? 'recommended. ' : ''}${cut(i.reason)}`);
+  if (i.identicalIn?.length) out.push(`identical in: ${i.identicalIn.join(', ')}`);
+  if (sibs.length) out.push(`other variants: ${sibs.map((x) => `${x.variant}${x.recommended ? '*' : ''}#${x.id} q${x.quality}`).join(', ')}`);
   const docs = readDoc(i, v);
   if (Object.keys(docs).length) out.push(`docs: ${Object.keys(docs).join(', ')} (GET /ai/readme/${i.id})`);
   if (req.query.files !== '0') {

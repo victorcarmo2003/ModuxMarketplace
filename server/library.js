@@ -70,8 +70,19 @@ export function detectVariants(uploadRoot, hints = {}) {
   if (libRoots.length) {
     for (const [d, kind] of libRoots) {
       for (const name of subdirs(path.join(root, d))) {
-        for (const variant of subdirs(path.join(root, d, name))) {
-          out.push(describe(path.join(root, d, name, variant), { kind, name: readJson(path.join(root, d, name, variant, kind + '.json'))?.name || name, variant }));
+        const used = new Set();
+        for (const folder of subdirs(path.join(root, d, name))) {
+          const json = readJson(path.join(root, d, name, folder, kind + '.json'));
+          // ID curto: variant.label do json ("Shake" -> shake); sem label -> "main";
+          // sem json -> nome da pasta sem o prefixo "<Nome> - ".
+          let variant = json?.variant
+            ? (json.variant.label ? slugify(json.variant.label) : 'main')
+            : folder === name ? 'main' : slugify(folder.startsWith(`${name} - `) ? folder.slice(name.length + 3) : folder);
+          variant ||= 'main';
+          let unique = variant;
+          for (let n = 2; used.has(unique); n++) unique = `${variant}-${n}`;
+          used.add(unique);
+          out.push(describe(path.join(root, d, name, folder), { kind, name: json?.name || name, variant: unique }));
         }
       }
     }
@@ -147,6 +158,12 @@ function normalizeMeta(v, stats) {
     config: j.config || '',
     notes: j.notes || '',
     documented: Boolean(v.json),
+    // Curadoria da biblioteca (feature.json.variant / identicalIn).
+    label: j.variant?.label || '',
+    recommended: Boolean(j.variant?.recommended),
+    reason: j.variant?.reason || '',
+    sourceSlug: j.variant?.sourceSlug || '',
+    identicalIn: Array.isArray(j.identicalIn) ? j.identicalIn.map(String) : [],
     files: stats.files.length,
     lines: stats.lines,
     size: stats.size,

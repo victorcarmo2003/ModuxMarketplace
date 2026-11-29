@@ -163,7 +163,7 @@ function query() {
   });
   list = search(list, state.q);
   const by = {
-    name: (a, b) => a.name.localeCompare(b.name) || a.variant.localeCompare(b.variant),
+    name: (a, b) => a.name.localeCompare(b.name) || (b.recommended ? 1 : 0) - (a.recommended ? 1 : 0) || a.variant.localeCompare(b.variant),
     quality: (a, b) => (b.quality || 0) - (a.quality || 0) || a.name.localeCompare(b.name),
     updated: (a, b) => b.updatedAt - a.updatedAt,
     lines: (a, b) => b.lines - a.lines,
@@ -253,7 +253,7 @@ function card(i) {
     h('div', { class: 'head' },
       h('h3', {}, i.kind === 'lib' && h('span', { class: 'kind-L', title: 'Lib' }, 'lib · '), i.name),
       dots(i.quality)),
-    h('div', { class: 'variant' }, i.variant),
+    h('div', { class: 'variant' }, i.recommended && h('span', { title: i.reason || 'Variante recomendada', style: 'color:var(--warn)' }, '★ '), i.variant),
     h('p', {}, i.summary || h('span', { class: 'faint' }, 'Sem descrição')),
     h('div', { class: 'meta' }, i.visibility === 'private' && h('span', { class: 'chip S', title: 'Só admin e API keys veem' }, 'privado'), h('span', { class: 'chip' }, i.category), reuseChip(i.reusability), i.tags.slice(0, 3).map((t) => h('span', { class: 'chip accent' }, t))),
     h('div', { class: 'foot' }, h('span', {}, `${i.sides.join(' · ') || '—'}`), h('span', {}, `${fmtNum(i.lines)} linhas · v${i.version}`)));
@@ -283,7 +283,8 @@ async function renderItem(id, tab) {
     h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Biblioteca'), ' / ', it.kind === 'lib' ? 'Libs' : 'Features', ' / ', it.name),
     h('div', { class: 'dhead' },
       h('div', {},
-        h('h1', {}, it.name, h('small', {}, it.variant)),
+        h('h1', {}, it.name, h('small', {}, it.variant), it.recommended && h('small', { style: 'color:var(--warn)', title: 'Variante recomendada' }, '★ recomendada')),
+        it.reason && h('p', { class: 'muted', style: 'margin:4px 0 0;font-size:13px' }, it.reason),
         h('p', { class: 'lead' }, it.summary || 'Sem descrição.'),
         h('div', { class: 'taglist' }, it.visibility === 'private' && h('span', { class: 'chip S', title: 'Só admin e API keys veem' }, 'privado'), h('span', { class: 'chip' }, it.kind), h('span', { class: 'chip' }, it.category), reuseChip(it.reusability),
           h('span', { class: 'chip' }, dots(it.quality)), it.tags.map((t) => h('span', { class: 'chip accent' }, t)))),
@@ -334,7 +335,7 @@ async function renderItem(id, tab) {
   };
   const right = h('div', {},
     h('div', { class: 'box' }, h('h4', {}, 'Detalhes'), kvList([
-      ['Projeto', it.project], ['Origem', it.sourcePath], ['Lados', it.sides], ['Arquivos', String(it.files)],
+      ['Projeto', it.project], ['Também em', it.identicalIn], ['Origem', it.sourcePath], ['Lados', it.sides], ['Arquivos', String(it.files)],
       ['Linhas', fmtNum(it.lines)], ['Versão', `v${it.version}`], ['Atualizado', fmtDate(it.updatedAt)], ['Downloads', String(it.downloads)],
     ])),
     (d.features.length || d.libs.length || d.packages.length) && h('div', { class: 'box' }, h('h4', {}, 'Depende de'),
@@ -344,7 +345,7 @@ async function renderItem(id, tab) {
         d.packages.length && [h('dt', {}, 'Packages'), h('dd', {}, d.packages.join(', '))]),
       (d.settings.length || d.assets.length || d.projectJson) && h('div', { style: 'margin-top:10px' }, kvList([['Settings', d.settings], ['Assets', d.assets], ['Project', d.projectJson]]))),
     it.variants.length && h('div', { class: 'box links' }, h('h4', {}, `Outras variantes (${it.variants.length})`),
-      it.variants.map((v) => h('a', { href: `#/item/${v.id}` }, v.variant, h('span', { class: 'faint' }, ` · q${v.quality} · ${fmtNum(v.lines)}L`)))),
+      it.variants.map((v) => h('a', { href: `#/item/${v.id}` }, v.recommended ? '★ ' : '', v.variant, h('span', { class: 'faint' }, ` · q${v.quality} · ${fmtNum(v.lines)}L`)))),
     it.dependents.length && h('div', { class: 'box links' }, h('h4', {}, `Usado por (${it.dependents.length})`),
       it.dependents.slice(0, 30).map((v) => h('a', { href: `#/item/${v.id}` }, `${v.name} `, h('span', { class: 'faint' }, v.variant)))),
     isAdmin && h('div', { class: 'box' }, h('button', {

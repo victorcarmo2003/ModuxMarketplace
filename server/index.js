@@ -72,7 +72,8 @@ app.get('/api/items/:id', requireRead, (req, res) => {
   const item = getItem(req.params.id, req);
   if (!item) return res.status(404).json({ error: 'not found' });
   const variants = allItems(req).filter((i) => i.name === item.name && i.kind === item.kind && i.id !== item.id)
-    .map((i) => ({ id: i.id, variant: i.variant, project: i.project, quality: i.quality, lines: i.lines }));
+    .sort((a, b) => (b.recommended ? 1 : 0) - (a.recommended ? 1 : 0) || a.variant.localeCompare(b.variant))
+    .map((i) => ({ id: i.id, variant: i.variant, label: i.label, recommended: i.recommended, project: i.project, quality: i.quality, lines: i.lines }));
   const dependents = allItems(req).filter((i) => i.deps.features.includes(item.name) || i.deps.libs.includes(item.name))
     .map((i) => ({ id: i.id, name: i.name, variant: i.variant }));
   res.json({ ...item, versions: versionsOf(item.id), variants, dependents, docs: readDoc(item, item.version) });
