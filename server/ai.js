@@ -1,0 +1,162 @@
+// API pensada para agentes de IA: texto plano, uma linha por item, sem JSON verboso.
+import fs from 'node:fs';
+import path from 'node:path';
+import { Router } from 'express';
+import { requireRead } from './auth.js';
+import { allItems, resolveRef, readDoc, safeFile, versionDir, walkFiles, bumpDownloads } from './library.js';
+import { filterItems, search } from './search.js';
+
+export const ai = Router();
+
+const cut = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return n && s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const reuseCode = { generic: 'G', adaptable: 'A', 'game-specific': 'S' };
+
+// Linha compacta: id kind Nome/variante cat reuse qN NL | resumo
+function line(i, full) {
+  return `${i.id} ${i.kind === 'lib' ? 'L' : 'F'} ${i.name}/${i.variant} ${i.category} ${reuseCode[i.reusability] || '?'} q${i.quality || 0} ${i.lines}L | ${cut(i.summary, full ? 0 : 110)}`;
+}
+const HEADER = '# id kind(F=feature,L=lib) Name/variant category reuse(G=generic,A=adaptable,S=game-specific) quality lines | summary';
+
+function sendList(req, res, items, defLimit = 25) {
+  const limit = Math.min(Number(req.query.limit) || defLimit, 1000);
+  const offset = Number(req.query.offset) || 0;
+  const page = items.slice(offset, offset + limit);
+  if (req.query.format === 'json') return res.json({ total: items.length, items: page.map(slim) });
+  const more = items.length > offset + limit ? `\n# +${items.length - offset - limit} more: &offset=${offset + limit}` : '';
+  res.type('text/plain').send(`${HEADER}\n# total ${items.length}\n${page.map((i) => line(i, req.query.full === '1')).join('\n')}${more}\n`);
+}
+
+const slim = (i) => ({ id: i.id, kind: i.kind, name: i.name, variant: i.variant, category: i.category, reusability: i.reusability, quality: i.quality, lines: i.lines, summary: i.summary, tags: i.tags });
+
+ai.get('/catalog', requireRead, (req, res) => {
+  sendList(req, res, filterItems(allItems(), req.query), 1000);
+});
+
+ai.get('/search', requireRead, (req, res) => {
+  sendList(req, res, search(filterItems(allItems(), req.query), req.query.q || ''));
+});
+
+// Contagens por faceta — para a IA saber o que existe antes de buscar.
+ai.get('/facets', requireRead, (_req, res) => {
+  const count = (fn) => {
+    const m = new Map();
+    for (const i of allItems()) for (const v of [fn(i)].flat()) if (v) m.set(v, (m.get(v) || 0) + 1);
+    return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}:${n}`).join(' ');
+  };
+  res.type('text/plain').send([
+    `kind: ${count((i) => i.kind)}`, `category: ${count((i) => i.category)}`,
+    `reusability: ${count((i) => i.reusability)}`, `project: ${count((i) => i.project)}`,
+    `tag: ${count((i) => i.tags)}`,
+  ].join('\n') + '\n');
+});
+
+function withItem(handler) {
+  return (req, res) => {
+    const ref = Array.isArray(req.params.ref) ? req.params.ref.join('/') : req.params.ref;
+    const { item, candidates } = resolveRef(ref);
+    if (!item) {
+      if (candidates?.length) {
+        return res.status(300).type('text/plain').send(`# ambiguous, pick one:\n${candidates.map((i) => line(i)).join('\n')}\n`);
+      }
+      return res.status(404).type('text/plain').send('404 not found\n');
+    }
+    const v = Number(req.query.v) || item.version;
+    if (v < 1 || v > item.version) return res.status(404).type('text/plain').send('404 version\n');
+    handler(req, res, item, v);
+  };
+}
+
+ai.get('/item/*ref', requireRead, withItem((req, res, i, v) => {
+  const d = i.deps;
+  const j = (a) => (a.length ? a.join(', ') : '-');
+  const out = [
+    `${i.id} ${i.kind} ${i.name}/${i.variant} v${v}/${i.version} ${i.category} ${i.reusability} q${i.quality} ${i.files}f ${i.lines}L sides:${i.sides.join(',')}`,
+    `project: ${i.project}${i.sourcePath ? ` (${i.sourcePath})` : ''}`,
+    `summary: ${cut(i.summary)}`,
+  ];
+  if (i.tags.length) out.push(`tags: ${i.tags.join(', ')}`);
+  out.push(`deps.features: ${j(d.features)}`, `deps.libs: ${j(d.libs)}`, `deps.packages: ${j(d.packages)}`);
+  if (d.settings.length) out.push(`deps.settings: ${j(d.settings)}`);
+  if (d.assets.length) out.push(`deps.assets: ${j(d.assets)}`);
+  if (d.tagsAttributes.length) out.push(`deps.tags/attrs: ${j(d.tagsAttributes)}`);
+  if (d.projectJson) out.push(`projectJson: ${cut(d.projectJson)}`);
+  if (i.modules.length) out.push(`modules: ${i.modules.map((m) => `${m.name}(${(m.kind || '')[0] || '?'}/${m.side || '?'})`).join(', ')}`);
+  if (i.publicApi.length) out.push('api:', ...i.publicApi.map((a) => `- ${a}`));
+  if (i.config) out.push(`config: ${cut(i.config)}`);
+  if (i.notes && req.query.notes !== '0') out.push(`notes: ${cut(i.notes)}`);
+  const sibs = allItems().filter((x) => x.name === i.name && x.kind === i.kind && x.id !== i.id);
+  if (sibs.length) out.push(`other variants: ${sibs.map((x) => `${x.variant}#${x.id} q${x.quality}`).join(', ')}`);
+  const docs = readDoc(i, v);
+  if (Object.keys(docs).length) out.push(`docs: ${Object.keys(docs).join(', ')} (GET /ai/readme/${i.id})`);
+  if (req.query.files !== '0') {
+    const dir = versionDir(i.id, v);
+    out.push('files:', ...walkFiles(dir).map((f) => {
+      const txt = fs.readFileSync(path.join(dir, f), 'utf8');
+      return `- ${f} ${txt.split('\n').length}L`;
+    }));
+  }
+  res.type('text/plain').send(out.join('\n') + '\n');
+}));
+
+ai.get('/readme/*ref', requireRead, withItem((_req, res, i, v) => {
+  const docs = readDoc(i, v);
+  const body = Object.entries(docs).map(([n, t]) => `<!-- ${n} -->\n${t.trim()}`).join('\n\n');
+  res.type('text/plain').send(body ? body + '\n' : '# sem README\n');
+}));
+
+ai.get('/file/*ref', requireRead, withItem((req, res, i, v) => {
+  const p = safeFile(i.id, v, req.query.path);
+  if (!p) return res.status(404).type('text/plain').send('404 file. See /ai/item/<ref> for file list\n');
+  res.type('text/plain').sendFile(p);
+}));
+
+// Todos os arquivos de código concatenados num único request. ?ext=luau,json  ?side=server
+ai.get('/bundle/*ref', requireRead, withItem((req, res, i, v) => {
+  const exts = String(req.query.ext || 'luau,lua').split(',').map((e) => '.' + e.trim().replace(/^\./, ''));
+  const side = req.query.side ? String(req.query.side) : null;
+  const dir = versionDir(i.id, v);
+  const parts = [];
+  for (const f of walkFiles(dir)) {
+    if (!exts.includes(path.extname(f).toLowerCase())) continue;
+    if (side && !f.startsWith(side + '/')) continue;
+    parts.push(`=== ${f}\n${fs.readFileSync(path.join(dir, f), 'utf8').trimEnd()}`);
+  }
+  res.type('text/plain').send(`# ${i.name}/${i.variant} v${v}\n${parts.join('\n')}\n`);
+}));
+
+// Usado pelo CLI: metadata + arquivos em base64 num único JSON (sem precisar de unzip).
+ai.get('/pull/*ref', requireRead, withItem((_req, res, i, v) => {
+  const dir = versionDir(i.id, v);
+  const files = walkFiles(dir).map((f) => ({ path: f, b64: fs.readFileSync(path.join(dir, f)).toString('base64') }));
+  bumpDownloads(i.id);
+  res.json({
+    id: i.id, kind: i.kind, name: i.name, variant: i.variant, version: v, latest: i.version,
+    sourcePath: i.sourcePath, deps: i.deps, files,
+  });
+}));
+
+export function llmsTxt(origin) {
+  return `# Modux Library
+> Catálogo privado de features e libs Roblox (framework Modux, arquitetura feature-based: <Feature>/{client,server,shared}).
+> Respostas em text/plain compacto. Auth: header \`Authorization: Bearer <api key>\`.
+
+## Fluxo recomendado (economiza tokens)
+1. GET ${origin}/ai/search?q=<termos>&limit=10   -> linhas "id kind Name/variant category reuse quality lines | summary"
+2. GET ${origin}/ai/item/<ref>                 -> metadata completa: deps, API pública, módulos, lista de arquivos
+3. GET ${origin}/ai/file/<ref>?path=<arquivo>  -> um arquivo
+   GET ${origin}/ai/bundle/<ref>?side=server   -> todo o código .luau concatenado (caro: use só se precisar)
+
+## Endpoints
+- /ai/search?q=&kind=feature|lib&cat=&reuse=generic,adaptable&minq=3&tag=&project=&side=&limit=25&offset=0&full=1&format=json
+- /ai/catalog  (mesmos filtros, sem q; até 1000 linhas)
+- /ai/facets   (categorias, projetos, tags e contagens)
+- /ai/item/<ref>?v=&files=0&notes=0
+- /ai/readme/<ref>?v=
+- /ai/file/<ref>?path=&v=
+- /ai/bundle/<ref>?ext=luau,json&side=client|server|shared&v=
+- /api/items/<id>/download?v=  (zip da variante, pasta raiz = nome da feature)
+
+<ref> = id numérico | Name/variant | feature:Name/variant | Name (se só houver uma variante; senão HTTP 300 lista as opções)
+reuse: G=generic, A=adaptable, S=game-specific. quality 1-5 (5 = limpo e portável).
+`;
+}
