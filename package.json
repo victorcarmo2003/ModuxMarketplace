@@ -1,0 +1,24 @@
+{
+  "name": "modux-marketplace",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Catálogo privado de features/libs Modux com versionamento, busca e API para IA.",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "user": "node scripts/user.js",
+    "apikey": "node scripts/apikey.js",
+    "import": "node scripts/import-dir.js"
+  },
+  "dependencies": {
+    "@highlightjs/cdn-assets": "^11.11.1",
+    "adm-zip": "^0.5.16",
+    "cookie-parser": "^1.4.7",
+    "dompurify": "^3.2.6",
+    "express": "^5.1.0",
+    "marked": "^15.0.12",
+    "multer": "^2.0.2"
+  }
+}

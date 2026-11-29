@@ -1,0 +1,191 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import multer from 'multer';
+import { config, tmpDir } from './config.js';
+import { db } from './db.js';
+import {
+  identify, requireRead, requireAdmin, csrf, login, logout, setSessionCookie, loginLimiter, createApiKey,
+} from './auth.js';
+import {
+  allItems, getItem, versionsOf, readDoc, versionDir, walkFiles, safeFile, zipVersion, bumpDownloads,
+  detectVariants, importVariant, extractZip, deleteItem, updateItem,
+} from './library.js';
+import { ai, llmsTxt } from './ai.js';
+import { cliTarball, cliScriptPath } from './clipack.js';
+
+const app = express();
+app.disable('x-powered-by');
+if (config.trustProxy) app.set('trust proxy', 'loopback');
+
+app.use((_req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'same-origin',
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  });
+  next();
+});
+app.use(cookieParser());
+app.use(express.json({ limit: '1mb' }));
+app.use(identify);
+app.use(csrf);
+
+const origin = (req) => `${req.protocol}://${req.get('host')}`;
+
+// ---------- Público ----------
+app.get('/llms.txt', (req, res) => res.type('text/plain').send(llmsTxt(origin(req))));
+app.get('/robots.txt', (_req, res) => res.type('text/plain').send('User-agent: *\nDisallow: /\n'));
+// CLI: público (não contém segredo; a key fica só na máquina de quem usa).
+app.get('/cli/modux-cli.tgz', (_req, res) => res.type('application/gzip').send(cliTarball()));
+app.get('/cli/modux.mjs', (_req, res) => {
+  res.set('Content-Disposition', 'attachment; filename="modux.mjs"');
+  res.type('text/javascript').sendFile(cliScriptPath);
+});
+
+// ---------- Auth ----------
+app.post('/api/login', loginLimiter, (req, res) => {
+  const r = login(req.body?.username, req.body?.password);
+  if (!r) return res.status(401).json({ error: 'Usuário ou senha inválidos' });
+  setSessionCookie(res, r.token, r.expires);
+  res.json({ username: r.user.username, role: r.user.role });
+});
+app.post('/api/logout', (req, res) => { logout(req, res); res.json({ ok: true }); });
+app.get('/api/me', (req, res) => {
+  if (!req.user) return res.status(401).json({ error: 'login required' });
+  res.json(req.user);
+});
+
+// ---------- Catálogo ----------
+app.get('/api/items', requireRead, (_req, res) => res.json(allItems()));
+
+app.get('/api/items/:id', requireRead, (req, res) => {
+  const item = getItem(req.params.id);
+  if (!item) return res.status(404).json({ error: 'not found' });
+  const variants = allItems().filter((i) => i.name === item.name && i.kind === item.kind && i.id !== item.id)
+    .map((i) => ({ id: i.id, variant: i.variant, project: i.project, quality: i.quality, lines: i.lines }));
+  const dependents = allItems().filter((i) => i.deps.features.includes(item.name) || i.deps.libs.includes(item.name))
+    .map((i) => ({ id: i.id, name: i.name, variant: i.variant }));
+  res.json({ ...item, versions: versionsOf(item.id), variants, dependents, docs: readDoc(item, item.version) });
+});
+
+function versionParam(req, item) {
+  const v = Number(req.query.v) || item.version;
+  return v >= 1 && v <= item.version ? v : null;
+}
+
+app.get('/api/items/:id/tree', requireRead, (req, res) => {
+  const item = getItem(req.params.id);
+  const v = item && versionParam(req, item);
+  if (!v) return res.status(404).json({ error: 'not found' });
+  const dir = versionDir(item.id, v);
+  res.json(walkFiles(dir).map((f) => ({ path: f, size: fs.statSync(path.join(dir, f)).size })));
+});
+
+app.get('/api/items/:id/raw', requireRead, (req, res) => {
+  const item = getItem(req.params.id);
+  const v = item && versionParam(req, item);
+  const p = v && safeFile(item.id, v, req.query.path);
+  if (!p) return res.status(404).json({ error: 'not found' });
+  if (fs.statSync(p).size > 2e6) return res.status(413).json({ error: 'arquivo grande demais para visualizar' });
+  res.type('text/plain; charset=utf-8').sendFile(p);
+});
+
+app.get('/api/items/:id/download', requireRead, (req, res) => {
+  const item = getItem(req.params.id);
+  const v = item && versionParam(req, item);
+  if (!v) return res.status(404).json({ error: 'not found' });
+  bumpDownloads(item.id);
+  res.set('Content-Disposition', `attachment; filename="${item.name}-${item.variant}-v${v}.zip"`);
+  res.type('application/zip').send(zipVersion(item, v));
+});
+
+app.patch('/api/items/:id', requireAdmin, (req, res) => {
+  const item = updateItem(req.params.id, req.body || {});
+  if (!item) return res.status(404).json({ error: 'not found' });
+  res.json(item);
+});
+
+app.delete('/api/items/:id', requireAdmin, (req, res) => {
+  if (!getItem(req.params.id)) return res.status(404).json({ error: 'not found' });
+  deleteItem(req.params.id);
+  res.json({ ok: true });
+});
+
+// ---------- Upload (zip ou pasta) ----------
+const upload = multer({
+  storage: multer.memoryStorage(),
+  preservePath: true,
+  limits: { fileSize: config.maxUploadMB * 1e6, files: 30000, fieldSize: 1e6 },
+});
+
+app.post('/api/upload', requireAdmin, upload.any(), (req, res) => {
+  const work = path.join(tmpDir(), crypto.randomBytes(8).toString('hex'));
+  fs.mkdirSync(work, { recursive: true });
+  try {
+    const files = req.files || [];
+    if (!files.length) return res.status(400).json({ error: 'nenhum arquivo enviado' });
+    const zips = files.filter((f) => f.fieldname === 'archive');
+    if (zips.length) {
+      for (const z of zips) extractZip(z.buffer, work);
+    } else {
+      const root = path.resolve(work);
+      for (const f of files) {
+        const rel = String(f.originalname).replace(/\\/g, '/');
+        const target = path.resolve(root, rel);
+        if (!target.startsWith(root + path.sep)) continue;
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, f.buffer);
+      }
+    }
+    const b = req.body || {};
+    const hints = {};
+    for (const k of ['kind', 'name', 'variant']) if (b[k]) hints[k] = String(b[k]).trim();
+    if (hints.kind && !['feature', 'lib'].includes(hints.kind)) delete hints.kind;
+    const variants = detectVariants(work, hints);
+    if (!variants.length) {
+      return res.status(400).json({ error: 'Nenhuma feature encontrada. Envie uma pasta com feature.json/lib.json ou client/server/shared, ou informe o nome.' });
+    }
+    const tags = String(b.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
+    const results = variants.map((v) => importVariant(v, {
+      changelog: String(b.changelog || '').slice(0, 4000), user: req.user.username, force: b.force === '1', tags,
+    }));
+    res.json({ results });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
+// ---------- API keys ----------
+app.get('/api/keys', requireAdmin, (_req, res) => {
+  res.json(db.prepare('SELECT id, name, prefix, created_at AS createdAt, last_used AS lastUsed FROM api_keys ORDER BY id DESC').all());
+});
+app.post('/api/keys', requireAdmin, (req, res) => res.json({ key: createApiKey(req.body?.name) }));
+app.delete('/api/keys/:id', requireAdmin, (req, res) => {
+  db.prepare('DELETE FROM api_keys WHERE id = ?').run(Number(req.params.id));
+  res.json({ ok: true });
+});
+
+// ---------- IA ----------
+app.use('/ai', ai);
+
+// ---------- Front ----------
+const nm = path.join(config.root, 'node_modules');
+app.use('/vendor/marked', express.static(path.join(nm, 'marked/lib')));
+app.use('/vendor/dompurify', express.static(path.join(nm, 'dompurify/dist')));
+app.use('/vendor/hljs', express.static(path.join(nm, '@highlightjs/cdn-assets')));
+app.use(express.static(path.join(config.root, 'public'), { index: 'index.html' }));
+
+app.use((err, _req, res, _next) => {
+  console.error(err);
+  res.status(err.status || 500).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'arquivo grande demais' : 'erro interno' });
+});
+
+app.listen(config.port, config.host, () => {
+  console.log(`Modux Library em http://${config.host}:${config.port}`);
+});
