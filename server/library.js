@@ -284,7 +284,24 @@ export function view(row) {
 const seesPrivate = (req) => !req || Boolean(req.user || req.apiKey);
 
 export function allItems(req) {
-  if (!cache) cache = db.prepare('SELECT * FROM items ORDER BY name COLLATE NOCASE, variant').all().map(view);
+  if (!cache) {
+    cache = db.prepare('SELECT * FROM items ORDER BY name COLLATE NOCASE, variant').all().map(view);
+    // A ★ da biblioteca é relativa a todas as variantes de lá. No marketplace, se a feature não tem
+    // nenhuma ★ publicada (pública), a melhor variante pública vira a recomendada automaticamente.
+    const groups = new Map();
+    for (const i of cache) {
+      const k = `${i.kind}:${i.name}`;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(i);
+    }
+    for (const vs of groups.values()) {
+      const pub = vs.filter((i) => i.visibility !== 'private');
+      if (!pub.length || pub.some((i) => i.recommended)) continue;
+      const best = [...pub].sort((a, b) => (a.reusability === 'game-specific') - (b.reusability === 'game-specific')
+        || (b.quality || 0) - (a.quality || 0) || a.variant.localeCompare(b.variant))[0];
+      best.recommended = true; best.autoRecommended = true; best.tier = 'recommended';
+    }
+  }
   return seesPrivate(req) ? cache : cache.filter((i) => i.visibility !== 'private');
 }
 
