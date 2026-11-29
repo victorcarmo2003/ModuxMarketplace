@@ -10,6 +10,7 @@ const slugify = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
 
 // Slugs de jogo de uma variante: o projeto de origem + os que tinham cópia idêntica.
 export function gameSlugsOf(meta) {
+  if (meta.noGame) return []; // ex.: o próprio framework, que não vem de um jogo
   const own = slugify(meta.sourceSlug || meta.project);
   return [...new Set([own, ...(meta.identicalIn || []).map(slugify)].filter(Boolean))];
 }

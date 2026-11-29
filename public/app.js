@@ -228,7 +228,7 @@ function renderHome() {
   const f = state.f;
   const side = h('aside', { class: 'side' },
     h('h4', {}, 'Tipo'),
-    h('div', { class: 'seg' }, [['', 'Todos'], ['feature', 'Features'], ['lib', 'Libs']].map(([v, l]) =>
+    h('div', { class: 'seg' }, [['', 'Todos'], ['feature', 'Features'], ['lib', 'Libs'], ['framework', 'Framework']].map(([v, l]) =>
       h('button', { class: f.kind === v ? 'on' : '', onclick: () => { f.kind = v; renderHome(); } }, l))),
     h('h4', {}, 'Qualidade mínima'),
     h('div', { class: 'seg' }, [0, 2, 3, 4, 5].map((q) =>
@@ -335,7 +335,7 @@ const gameChips = (i, max = 2) => {
 function card(i) {
   return h('a', { class: 'card', href: `#/item/${i.id}` },
     h('div', { class: 'head' },
-      h('h3', {}, i.kind === 'lib' && h('span', { class: 'kind-L', title: 'Lib' }, 'lib · '), i.name),
+      h('h3', {}, i.kind !== 'feature' && h('span', { class: 'kind-L', title: i.kind }, i.kind + ' · '), i.name),
       dots(i.quality)),
     h('div', { class: 'variant' }, i.recommended && h('span', { title: i.reason || 'Variante recomendada', style: 'color:var(--warn)' }, '★ '), i.variant),
     h('p', {}, i.summary || h('span', { class: 'faint' }, 'Sem descrição')),

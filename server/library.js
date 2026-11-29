@@ -165,6 +165,7 @@ function normalizeMeta(v, stats) {
     reason: j.variant?.reason || '',
     sourceSlug: j.variant?.sourceSlug || '',
     identicalIn: Array.isArray(j.identicalIn) ? j.identicalIn.map(String) : [],
+    noGame: Boolean(j.noGame),
     files: stats.files.length,
     lines: stats.lines,
     size: stats.size,

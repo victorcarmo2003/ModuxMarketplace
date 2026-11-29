@@ -14,9 +14,9 @@ const reuseCode = { generic: 'G', adaptable: 'A', 'game-specific': 'S' };
 
 // Linha compacta: id kind Nome/variante cat reuse qN NL | resumo
 function line(i, full) {
-  return `${i.id} ${i.kind === 'lib' ? 'L' : 'F'} ${i.name}/${i.variant}${i.recommended ? '*' : ''} ${i.category} ${reuseCode[i.reusability] || '?'} q${i.quality || 0} ${i.lines}L | ${cut(i.summary, full ? 0 : 110)}`;
+  return `${i.id} ${({ lib: 'L', framework: 'M' })[i.kind] || 'F'} ${i.name}/${i.variant}${i.recommended ? '*' : ''} ${i.category} ${reuseCode[i.reusability] || '?'} q${i.quality || 0} ${i.lines}L | ${cut(i.summary, full ? 0 : 110)}`;
 }
-const HEADER = '# id kind(F=feature,L=lib) Name/variant(*=recommended) category reuse(G=generic,A=adaptable,S=game-specific) quality lines | summary';
+const HEADER = '# id kind(F=feature,L=lib,M=framework) Name/variant(*=recommended) category reuse(G=generic,A=adaptable,S=game-specific) quality lines | summary';
 
 function sendList(req, res, items, defLimit = 25) {
   const limit = Math.min(Number(req.query.limit) || defLimit, 1000);
