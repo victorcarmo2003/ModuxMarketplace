@@ -38,12 +38,12 @@ Libs (Signal, Charm, Net, FSM, Promise…) são módulos de apoio que vão para 
 
 - **Convidado:** digite a **senha da semana** (formato `XXXX-XXXX`). Ela troca toda segunda-feira (UTC); a anterior ainda vale nas primeiras 12 horas. Depois de entrar, o acesso dura 7 dias neste navegador. Peça a senha ao administrador.
 - **Administrador:** usuário e senha (em "Entrar como administrador"). Pode enviar, editar, apagar, gerenciar keys e jogos.
-- **API key:** para CLI e agentes de IA. Key de **leitura** busca e baixa; key de **escrita** também envia, edita e apaga. Gerada pelo admin em "API para IA".
+- **API key:** para CLI e agentes de IA. Key de **leitura** busca e baixa; key de **escrita** também envia, edita e apaga. Gerada pelo admin em Configurações → API keys.
 - Convidados não veem itens **privados**.
 
 ## CLI {#cli}
 
-Arquivo único, sem dependências, Node 18+.
+Arquivo único, sem dependências, Node 18+. Instalação e atalhos também na aba **Downloads** do site.
 
 ```
 npm i -g <site>/cli/mdx-cli.tgz
@@ -124,9 +124,9 @@ Texto plano, uma linha por item, para gastar o mínimo de tokens. Guia público 
 - **Nova versão** de um item: botão na página dele, ou `mdx push`.
 - **Editar**: tags, resumo, categoria, reusabilidade, qualidade e **visibilidade** (pública ou privada). Edições sobrevivem a novos uploads.
 - **Privado**: some para convidados em todas as rotas (site, API, download, CLI). Use para código com IDs reais ou licença pendente. No servidor, `node scripts/scan-sensitive.js --apply` marca automaticamente o que tiver IDs de grupo, universe, produtos, passes e admins.
-- **API keys** ("API para IA"): gere keys de leitura ou de escrita (marque "Escrita"). A key aparece uma vez só. Revogue quando quiser. Keys só são criadas pelo site, nunca pelo CLI.
-- **Senha de convidado**: aparece em "API para IA", com botão de copiar. Troca sozinha toda segunda; ninguém precisa mudar nada à mão.
-- **Jogos e thumbnails**: na página do jogo, "Thumbnail / jogo no Roblox". Cole o link do jogo (`roblox.com/games/<número>/…`) ou só o número: o servidor descobre o universe, baixa o ícone e guarda localmente. Também dá para enviar uma imagem (png/jpg/webp até 5 MB).
+- **API keys** (Configurações → API keys): gere keys de leitura ou de escrita (marque "Escrita"). A key aparece uma vez só. Revogue quando quiser. Keys só são criadas pelo site, nunca pelo CLI.
+- **Senha de convidado**: aparece em Configurações, com botão de copiar. Troca sozinha toda segunda; ninguém precisa mudar nada à mão.
+- **Jogos e thumbnails**: na página do jogo, "Editar jogo" (gênero, nome e thumbnail). Cole o link do jogo (`roblox.com/games/<número>/…`) ou só o número: o servidor descobre o universe, baixa o ícone e guarda localmente. Também dá para enviar uma imagem (png/jpg/webp até 5 MB).
 - **Servidor**: `npm run user -- add|passwd|del <nome>` (admins), `npm run apikey -- add <nome> [--write]`, `node scripts/reimport.js <ModuxLibrary> --confirm` (recria o catálogo do zero; usuários, keys e jogos ficam), deploy com `deploy/deploy-user.sh`.
 
 ## FAQ e problemas comuns {#faq}

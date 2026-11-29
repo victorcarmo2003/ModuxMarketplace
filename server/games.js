@@ -47,13 +47,33 @@ export function gameList(items) {
   return [...by].map(([slug, e]) => ({
     slug,
     name: meta[slug]?.name || names[slug] || pretty(slug),
+    genre: genreOf(slug, meta),
     universeId: meta[slug]?.universeId || null,
-    hasThumb: Boolean(meta[slug]?.thumb && fs.existsSync(path.join(THUMBS(), meta[slug].thumb))),
+    hasThumb: Boolean(thumbPath(slug)),
     variants: e.variants,
     features: e.features.size,
     origin: e.origin,
   })).sort((a, b) => b.variants - a.variants || a.name.localeCompare(b.name));
 }
+
+// Gêneros da home (imagem 1:1 em public/genres). "outros" = jogo sem gênero definido.
+export const GENRES = [
+  { slug: 'rpg', name: 'RPG', blurb: 'Combate, classes, progressão e mundos para explorar', image: '/genres/rpg.webp' },
+  { slug: 'simulator', name: 'Simulator', blurb: 'Coleta, pets, upgrades e loops de clicar e evoluir', image: '/genres/simulator.webp' },
+  { slug: 'fps', name: 'FPS', blurb: 'Armas, mira, rounds e câmera em primeira pessoa', image: '/genres/fps.webp' },
+  { slug: 'tycoon', name: 'Tycoon', blurb: 'Economia, lojas, plots e construção de negócio', image: '/genres/tycoon.webp' },
+];
+const GENRE_SLUGS = new Set(GENRES.map((g) => g.slug));
+// Palpite inicial para jogos óbvios; o admin troca na página do jogo.
+const DEFAULT_GENRE = {
+  'sell-hotdogs': 'tycoon', 'hotdog-park': 'tycoon', christmasempire: 'tycoon', 'christmas-factory': 'tycoon',
+  taskforce: 'fps', shotgunfarmers: 'fps', 'forge-a-sword': 'simulator', animebreakers: 'simulator',
+};
+function genreOf(slug, meta) {
+  const g = meta[slug]?.genre ?? DEFAULT_GENRE[slug];
+  return GENRE_SLUGS.has(g) ? g : 'outros';
+}
+export const isGenre = (g) => g === 'outros' || GENRE_SLUGS.has(g);
 
 export function setGame(slug, patch) {
   const g = loadGames();

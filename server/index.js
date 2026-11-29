@@ -6,7 +6,7 @@ import cookieParser from 'cookie-parser';
 import multer from 'multer';
 import { config, tmpDir } from './config.js';
 import { checkPassword, issueToken, currentPassword, GUEST_COOKIE } from './guest.js';
-import { gameList, thumbPath, setGame, saveThumb, fetchRobloxIcon, resolveUniverseId, PLACEHOLDER_SVG } from './games.js';
+import { gameList, thumbPath, setGame, saveThumb, fetchRobloxIcon, resolveUniverseId, PLACEHOLDER_SVG, GENRES, isGenre } from './games.js';
 import { db } from './db.js';
 import {
   identify, requireRead, requireAdmin, requireWrite, actorName, csrf, login, logout, setSessionCookie, loginLimiter, createApiKey,
@@ -211,6 +211,12 @@ app.post('/api/upload', requireWrite, upload.any(), (req, res) => {
 // ---------- Jogos ----------
 const gameSlugOk = (s) => /^[a-z0-9-]{1,60}$/.test(String(s || ''));
 app.get('/api/games', requireRead, (req, res) => res.json(gameList(allItems(req))));
+// Gêneros da home com a contagem de jogos (os que não têm gênero ficam em "outros").
+app.get('/api/genres', requireRead, (req, res) => {
+  const games = gameList(allItems(req));
+  const count = (g) => games.filter((x) => x.genre === g).length;
+  res.json([...GENRES.map((g) => ({ ...g, games: count(g.slug) })), { slug: 'outros', name: 'Outros', blurb: 'Jogos ainda sem gênero', image: null, games: count('outros') }]);
+});
 
 // Thumbnail guardada no servidor (sem hotlink); sem imagem, placeholder com as iniciais.
 app.get('/api/games/:slug/thumb', requireRead, (req, res) => {
@@ -227,10 +233,11 @@ app.get('/api/games/:slug/thumb', requireRead, (req, res) => {
 app.patch('/api/games/:slug', requireWrite, async (req, res) => {
   const slug = req.params.slug;
   if (!gameSlugOk(slug)) return res.status(400).json({ error: 'slug inválido' });
-  const { name } = req.body || {};
+  const { name, genre } = req.body || {};
   const game = req.body?.game ?? req.body?.universeId;
   const patch = {};
   if (name) patch.name = String(name).slice(0, 80);
+  if (genre !== undefined) { if (!isGenre(genre)) return res.status(400).json({ error: 'gênero inválido' }); patch.genre = genre; }
   if (game !== undefined && String(game).trim() === '') patch.universeId = null;
   setGame(slug, patch);
   let thumbError = null; let universeId = null;
@@ -288,6 +295,7 @@ const nm = path.join(config.root, 'node_modules');
 app.use('/vendor/marked', express.static(path.join(nm, 'marked/lib')));
 app.use('/vendor/dompurify', express.static(path.join(nm, 'dompurify/dist')));
 app.use('/vendor/hljs', express.static(path.join(nm, '@highlightjs/cdn-assets')));
+app.use('/vendor/inter', express.static(path.join(nm, '@fontsource-variable/inter/files'), { maxAge: '30d' }));
 app.use(express.static(path.join(config.root, 'public'), { index: 'index.html' }));
 
 app.use((err, _req, res, _next) => {
