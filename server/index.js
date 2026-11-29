@@ -37,8 +37,8 @@ app.use(csrf);
 // Atrás da Vercel (rewrite) o Host vira o IP da VM; usa o host público quando vier encaminhado. Só para exibir URLs.
 const origin = (req) => {
   const fwdHost = String(req.get('x-forwarded-host') || '').split(',')[0].trim();
-  const fwdProto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
-  return fwdHost && /^[a-z0-9.-]+(:\d+)?$/i.test(fwdHost) ? `${fwdProto === 'http' ? 'http' : 'https'}://${fwdHost}` : `${req.protocol}://${req.get('host')}`;
+  // A borda pública (Vercel/Caddy) é sempre HTTPS; o proto encaminhado descreve só o trecho até a VM.
+  return fwdHost && /^[a-z0-9.-]+(:\d+)?$/i.test(fwdHost) ? `https://${fwdHost}` : `${req.protocol}://${req.get('host')}`;
 };
 
 // ---------- Público ----------
