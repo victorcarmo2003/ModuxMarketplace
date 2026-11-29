@@ -344,6 +344,20 @@ function renderHome() {
 function renderResults() {
   const box = document.getElementById('results');
   if (!box) return;
+  if (!state.items.length) {
+    // Catálogo vazio: orienta a enviar a primeira feature em vez de mostrar "0 sistemas de 0 jogos".
+    const isAdmin = state.me.role === 'admin';
+    setKids(box, h('section', { class: 'empty-cat' },
+      h('h1', {}, 'Catálogo vazio'),
+      isAdmin
+        ? [h('p', { class: 'muted' }, 'Envie as features que quiser publicar: uma pasta com client/server/shared (ou feature.json), um .zip, ou várias de uma vez.'),
+          h('div', { class: 'empty-actions' },
+            h('button', { class: 'btn primary', onclick: () => openUpload() }, svg(ICON.upload), 'Enviar feature'),
+            h('button', { class: 'btn', onclick: () => copy('mdx push src/<Nome> --summary "..." --category <cat>', 'Comando copiado') }, svg(ICON.terminal), 'Copiar comando mdx push')),
+          h('p', { class: 'faint', style: 'font-size:13px' }, 'Pelo CLI: mdx push src/<Nome> --variant <var> --summary "..." --category <cat> --tags a,b (API key de escrita).')]
+        : h('p', { class: 'muted' }, 'Ainda não há features publicadas. Volte em breve.')));
+    return;
+  }
   const { groups, variants } = query();
   const f = state.f;
   const active = [
