@@ -220,6 +220,8 @@ async function push(target, flags, root, lock) {
   if (flags.changelog) fd.append('changelog', String(flags.changelog));
   if (flags.tags && flags.tags !== true) fd.append('tags', String(flags.tags));
   if (flags.force) fd.append('force', '1');
+  if (flags.private) fd.append('visibility', 'private');
+  else if (flags.public) fd.append('visibility', 'public');
   for (const [k, v] of Object.entries(metaFlags(flags))) fd.append(k, String(v));
   for (const f of files) fd.append('files', new Blob([fs.readFileSync(path.join(base, f))]), f);
 
@@ -235,13 +237,15 @@ async function push(target, flags, root, lock) {
 async function edit(ref, flags) {
   const item = await resolveItem(ref);
   const body = { overrides: metaFlags(flags) };
+  if (flags.private) body.visibility = 'private';
+  else if (flags.public) body.visibility = 'public';
   if ((flags.tags !== undefined && flags.tags !== true) || flags['add-tag'] || flags['rm-tag']) {
     let tags = flags.tags !== undefined && flags.tags !== true ? String(flags.tags).split(',') : item.tags;
     if (flags['add-tag']) tags = [...tags, ...String(flags['add-tag']).split(',')];
     if (flags['rm-tag']) { const rm = String(flags['rm-tag']).split(',').map((t) => t.trim()); tags = tags.filter((t) => !rm.includes(t.trim())); }
     body.tags = tags.map((t) => t.trim()).filter(Boolean);
   }
-  if (!Object.keys(body.overrides).length && !body.tags) throw new Error('nada para editar (use --summary, --category, --reuse, --quality, --project, --notes, --config, --tags, --add-tag, --rm-tag)');
+  if (!Object.keys(body.overrides).length && !body.tags && !body.visibility) throw new Error('nada para editar (use --summary, --category, --reuse, --quality, --project, --notes, --config, --tags, --add-tag, --rm-tag, --private, --public)');
   const it = await send('PATCH', `/api/items/${item.id}`, body);
   console.log(`${c.green('editado')} ${c.bold(it.name)}/${it.variant} ${c.dim(`${it.category} · ${it.reusability} · q${it.quality} · tags: ${it.tags.join(', ') || '-'}`)}`);
 }
@@ -282,8 +286,9 @@ const HELP = `${c.bold('modux')} ${VERSION} — Modux Library CLI
       --summary "..." --category <cat> --reuse generic|adaptable|game-specific
       --quality 1-5 --project <nome> --notes "..." --config "..."
       --tags a,b   -m "changelog"   --force (nova versão mesmo sem mudança)
+      --private | --public (privado: convidados não veem)
   modux edit <ref> [--summary --category --reuse --quality --project --notes --config]
-                   [--tags a,b | --add-tag x | --rm-tag x]   (campo "" volta ao original)
+                   [--tags a,b | --add-tag x | --rm-tag x] [--private | --public]   (campo "" volta ao original)
   modux delete <ref> [-y]          apaga a variante e todas as versões no servidor
   modux versions <ref>             lista versões (baixe uma com: modux add <ref> -v N)
   modux whoami                     mostra a key em uso e o escopo

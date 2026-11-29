@@ -66,14 +66,14 @@ app.get('/api/me', (req, res) => {
 });
 
 // ---------- Catálogo ----------
-app.get('/api/items', requireRead, (_req, res) => res.json(allItems()));
+app.get('/api/items', requireRead, (req, res) => res.json(allItems(req)));
 
 app.get('/api/items/:id', requireRead, (req, res) => {
-  const item = getItem(req.params.id);
+  const item = getItem(req.params.id, req);
   if (!item) return res.status(404).json({ error: 'not found' });
-  const variants = allItems().filter((i) => i.name === item.name && i.kind === item.kind && i.id !== item.id)
+  const variants = allItems(req).filter((i) => i.name === item.name && i.kind === item.kind && i.id !== item.id)
     .map((i) => ({ id: i.id, variant: i.variant, project: i.project, quality: i.quality, lines: i.lines }));
-  const dependents = allItems().filter((i) => i.deps.features.includes(item.name) || i.deps.libs.includes(item.name))
+  const dependents = allItems(req).filter((i) => i.deps.features.includes(item.name) || i.deps.libs.includes(item.name))
     .map((i) => ({ id: i.id, name: i.name, variant: i.variant }));
   res.json({ ...item, versions: versionsOf(item.id), variants, dependents, docs: readDoc(item, item.version) });
 });
@@ -84,7 +84,7 @@ function versionParam(req, item) {
 }
 
 app.get('/api/items/:id/tree', requireRead, (req, res) => {
-  const item = getItem(req.params.id);
+  const item = getItem(req.params.id, req);
   const v = item && versionParam(req, item);
   if (!v) return res.status(404).json({ error: 'not found' });
   const dir = versionDir(item.id, v);
@@ -92,7 +92,7 @@ app.get('/api/items/:id/tree', requireRead, (req, res) => {
 });
 
 app.get('/api/items/:id/raw', requireRead, (req, res) => {
-  const item = getItem(req.params.id);
+  const item = getItem(req.params.id, req);
   const v = item && versionParam(req, item);
   const p = v && safeFile(item.id, v, req.query.path);
   if (!p) return res.status(404).json({ error: 'not found' });
@@ -101,7 +101,7 @@ app.get('/api/items/:id/raw', requireRead, (req, res) => {
 });
 
 app.get('/api/items/:id/download', requireRead, (req, res) => {
-  const item = getItem(req.params.id);
+  const item = getItem(req.params.id, req);
   const v = item && versionParam(req, item);
   if (!v) return res.status(404).json({ error: 'not found' });
   bumpDownloads(item.id);
@@ -116,7 +116,7 @@ app.patch('/api/items/:id', requireWrite, (req, res) => {
 });
 
 app.delete('/api/items/:id', requireWrite, (req, res) => {
-  if (!getItem(req.params.id)) return res.status(404).json({ error: 'not found' });
+  if (!getItem(req.params.id, req)) return res.status(404).json({ error: 'not found' });
   deleteItem(req.params.id);
   res.json({ ok: true });
 });
@@ -164,7 +164,8 @@ app.post('/api/upload', requireWrite, upload.any(), (req, res) => {
     // Metadata enviada junto (CLI/site) vira override do item, mesmo que os arquivos não tenham mudado.
     const overrides = {};
     for (const k of ['summary', 'category', 'reusability', 'quality', 'project', 'notes', 'config']) if (b[k] != null && b[k] !== '') overrides[k] = b[k];
-    if (Object.keys(overrides).length) for (const r of results) if (r.id) updateItem(r.id, { overrides });
+    const visibility = ['public', 'private'].includes(b.visibility) ? b.visibility : undefined;
+    if (Object.keys(overrides).length || visibility) for (const r of results) if (r.id) updateItem(r.id, { overrides, visibility });
     res.json({ results });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -175,7 +176,7 @@ app.post('/api/upload', requireWrite, upload.any(), (req, res) => {
 
 // Resolve uma ref (id, Nome/variante, lib:Nome/variante) para o item completo + versões. Usado pelo CLI.
 app.get('/api/ref/*ref', requireRead, (req, res) => {
-  const { item, candidates } = resolveRef([req.params.ref].flat().join('/'));
+  const { item, candidates } = resolveRef([req.params.ref].flat().join('/'), req);
   if (!item) return res.status(candidates?.length ? 300 : 404).json({ error: candidates?.length ? 'ambiguous' : 'not found', candidates: (candidates || []).map((i) => ({ id: i.id, kind: i.kind, ref: `${i.name}/${i.variant}` })) });
   res.json({ ...item, versions: versionsOf(item.id) });
 });

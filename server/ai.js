@@ -29,18 +29,18 @@ function sendList(req, res, items, defLimit = 25) {
 const slim = (i) => ({ id: i.id, kind: i.kind, name: i.name, variant: i.variant, category: i.category, reusability: i.reusability, quality: i.quality, lines: i.lines, summary: i.summary, tags: i.tags });
 
 ai.get('/catalog', requireRead, (req, res) => {
-  sendList(req, res, filterItems(allItems(), req.query), 1000);
+  sendList(req, res, filterItems(allItems(req), req.query), 1000);
 });
 
 ai.get('/search', requireRead, (req, res) => {
-  sendList(req, res, search(filterItems(allItems(), req.query), req.query.q || ''));
+  sendList(req, res, search(filterItems(allItems(req), req.query), req.query.q || ''));
 });
 
 // Contagens por faceta — para a IA saber o que existe antes de buscar.
-ai.get('/facets', requireRead, (_req, res) => {
+ai.get('/facets', requireRead, (req, res) => {
   const count = (fn) => {
     const m = new Map();
-    for (const i of allItems()) for (const v of [fn(i)].flat()) if (v) m.set(v, (m.get(v) || 0) + 1);
+    for (const i of allItems(req)) for (const v of [fn(i)].flat()) if (v) m.set(v, (m.get(v) || 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}:${n}`).join(' ');
   };
   res.type('text/plain').send([
@@ -53,7 +53,7 @@ ai.get('/facets', requireRead, (_req, res) => {
 function withItem(handler) {
   return (req, res) => {
     const ref = Array.isArray(req.params.ref) ? req.params.ref.join('/') : req.params.ref;
-    const { item, candidates } = resolveRef(ref);
+    const { item, candidates } = resolveRef(ref, req);
     if (!item) {
       if (candidates?.length) {
         return res.status(300).type('text/plain').send(`# ambiguous, pick one:\n${candidates.map((i) => line(i)).join('\n')}\n`);
@@ -84,7 +84,7 @@ ai.get('/item/*ref', requireRead, withItem((req, res, i, v) => {
   if (i.publicApi.length) out.push('api:', ...i.publicApi.map((a) => `- ${a}`));
   if (i.config) out.push(`config: ${cut(i.config)}`);
   if (i.notes && req.query.notes !== '0') out.push(`notes: ${cut(i.notes)}`);
-  const sibs = allItems().filter((x) => x.name === i.name && x.kind === i.kind && x.id !== i.id);
+  const sibs = allItems(req).filter((x) => x.name === i.name && x.kind === i.kind && x.id !== i.id);
   if (sibs.length) out.push(`other variants: ${sibs.map((x) => `${x.variant}#${x.id} q${x.quality}`).join(', ')}`);
   const docs = readDoc(i, v);
   if (Object.keys(docs).length) out.push(`docs: ${Object.keys(docs).join(', ')} (GET /ai/readme/${i.id})`);

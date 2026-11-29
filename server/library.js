@@ -253,24 +253,28 @@ export function view(row) {
     id: row.id, kind: row.kind, name: row.name, variant: row.variant,
     ...meta, ...ov,
     tags: JSON.parse(row.tags),
+    visibility: row.visibility || 'public',
     version: row.latest, createdAt: row.created_at, updatedAt: row.updated_at, downloads: row.downloads,
   };
 }
 
-export function allItems() {
+// Quem vê itens privados: admin logado ou qualquer API key. Sem req (uso interno) = tudo.
+const seesPrivate = (req) => !req || Boolean(req.user || req.apiKey);
+
+export function allItems(req) {
   if (!cache) cache = db.prepare('SELECT * FROM items ORDER BY name COLLATE NOCASE, variant').all().map(view);
-  return cache;
+  return seesPrivate(req) ? cache : cache.filter((i) => i.visibility !== 'private');
 }
 
-export function getItem(id) {
-  return allItems().find((i) => i.id === Number(id)) || null;
+export function getItem(id, req) {
+  return allItems(req).find((i) => i.id === Number(id)) || null;
 }
 
 /** Aceita id numérico, "Nome/variante", "feature:Nome/variante" ou só "Nome". */
-export function resolveRef(ref) {
+export function resolveRef(ref, req) {
   ref = decodeURIComponent(String(ref || '')).trim();
-  if (/^\d+$/.test(ref)) return { item: getItem(ref) };
-  const items = allItems();
+  if (/^\d+$/.test(ref)) return { item: getItem(ref, req) };
+  const items = allItems(req);
   let kind = null;
   const m = ref.match(/^(feature|lib):(.*)$/i);
   if (m) { kind = m[1].toLowerCase(); ref = m[2]; }
@@ -287,9 +291,12 @@ export function deleteItem(id) {
   invalidate();
 }
 
-export function updateItem(id, { tags, overrides }) {
+export function updateItem(id, { tags, overrides, visibility }) {
   const row = db.prepare('SELECT * FROM items WHERE id = ?').get(Number(id));
   if (!row) return null;
+  if (visibility === 'public' || visibility === 'private') {
+    db.prepare('UPDATE items SET visibility = ? WHERE id = ?').run(visibility, row.id);
+  }
   if (Array.isArray(tags)) {
     const clean = [...new Set(tags.map((t) => String(t).trim()).filter(Boolean).map((t) => t.slice(0, 40)))].slice(0, 50);
     db.prepare('UPDATE items SET tags = ? WHERE id = ?').run(JSON.stringify(clean), row.id);

@@ -255,7 +255,7 @@ function card(i) {
       dots(i.quality)),
     h('div', { class: 'variant' }, i.variant),
     h('p', {}, i.summary || h('span', { class: 'faint' }, 'Sem descrição')),
-    h('div', { class: 'meta' }, h('span', { class: 'chip' }, i.category), reuseChip(i.reusability), i.tags.slice(0, 3).map((t) => h('span', { class: 'chip accent' }, t))),
+    h('div', { class: 'meta' }, i.visibility === 'private' && h('span', { class: 'chip S', title: 'Só admin e API keys veem' }, 'privado'), h('span', { class: 'chip' }, i.category), reuseChip(i.reusability), i.tags.slice(0, 3).map((t) => h('span', { class: 'chip accent' }, t))),
     h('div', { class: 'foot' }, h('span', {}, `${i.sides.join(' · ') || '—'}`), h('span', {}, `${fmtNum(i.lines)} linhas · v${i.version}`)));
 }
 function row(i) {
@@ -285,7 +285,7 @@ async function renderItem(id, tab) {
       h('div', {},
         h('h1', {}, it.name, h('small', {}, it.variant)),
         h('p', { class: 'lead' }, it.summary || 'Sem descrição.'),
-        h('div', { class: 'taglist' }, h('span', { class: 'chip' }, it.kind), h('span', { class: 'chip' }, it.category), reuseChip(it.reusability),
+        h('div', { class: 'taglist' }, it.visibility === 'private' && h('span', { class: 'chip S', title: 'Só admin e API keys veem' }, 'privado'), h('span', { class: 'chip' }, it.kind), h('span', { class: 'chip' }, it.category), reuseChip(it.reusability),
           h('span', { class: 'chip' }, dots(it.quality)), it.tags.map((t) => h('span', { class: 'chip accent' }, t)))),
       h('div', { class: 'actions' },
         h('button', { class: 'btn', title: ref, onclick: () => copy(ref, 'ID copiado') }, svg(ICON.copy, 15), 'Copiar ID'),
@@ -511,12 +511,13 @@ function openEdit(it) {
   const cats = h('datalist', { id: 'cats' }, [...new Set(state.items.map((i) => i.category))].map((c) => h('option', { value: c })));
   const reuse = h('select', { class: 'input' }, Object.entries(REUSE).map(([k, [, l]]) => h('option', { value: k, selected: it.reusability === k }, l)));
   const quality = h('select', { class: 'input' }, [0, 1, 2, 3, 4, 5].map((q) => h('option', { value: q, selected: it.quality === q }, q || '—')));
+  const visibility = h('select', { class: 'input' }, h('option', { value: 'public', selected: it.visibility !== 'private' }, 'Pública (convidados veem)'), h('option', { value: 'private', selected: it.visibility === 'private' }, 'Privada (só admin/API key)'));
   modal(
     h('h2', {}, `Editar ${it.name}/${it.variant}`),
     h('label', { class: 'field' }, 'Tags (separadas por vírgula)', tags),
     h('label', { class: 'field' }, 'Resumo', summary),
     h('div', { class: 'row2' }, h('label', { class: 'field' }, 'Categoria', category, cats), h('label', { class: 'field' }, 'Reusabilidade', reuse)),
-    h('label', { class: 'field' }, 'Qualidade', quality),
+    h('div', { class: 'row2' }, h('label', { class: 'field' }, 'Qualidade', quality), h('label', { class: 'field' }, 'Visibilidade', visibility)),
     h('div', { class: 'btns' },
       h('button', { class: 'btn ghost', onclick: () => document.querySelector('.modal-bg')?.remove() }, 'Cancelar'),
       h('button', {
@@ -525,6 +526,7 @@ function openEdit(it) {
             method: 'PATCH',
             body: {
               tags: tags.value.split(',').map((t) => t.trim()).filter(Boolean),
+              visibility: visibility.value,
               overrides: { summary: summary.value, category: category.value, reusability: reuse.value, quality: Number(quality.value) },
             },
           });

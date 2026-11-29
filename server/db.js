@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS versions (
 
 // Migrações simples (colunas adicionadas depois da primeira versão).
 const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+// visibility: 'public' (convidados veem) ou 'private' (só admin/API key).
+if (!cols('items').includes('visibility')) db.exec("ALTER TABLE items ADD COLUMN visibility TEXT NOT NULL DEFAULT 'public'");
 if (!cols('api_keys').includes('scope')) db.exec("ALTER TABLE api_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'read'");
 
 export const now = () => Date.now();
