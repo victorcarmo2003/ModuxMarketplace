@@ -6,12 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const CONFIG = path.join(os.homedir(), '.modux.json');
 const LOCK = 'modux.lock.json';
 const DOC_FILES = new Set(['feature.json', 'lib.json', 'README.md', 'LIBRARY.md']);
 const IGNORE = new Set(['.git', 'node_modules', '.DS_Store', 'Thumbs.db', '__MACOSX']);
-const VALUE_FLAGS = ['guest', 'game', 'dir', 'v', 'kind', 'cat', 'minq', 'limit', 'reuse', 'name', 'variant', 'summary', 'category', 'quality', 'project', 'notes', 'config', 'tags', 'add-tag', 'rm-tag', 'changelog'];
+const VALUE_FLAGS = ['to', 'guest', 'game', 'dir', 'v', 'kind', 'cat', 'minq', 'limit', 'reuse', 'name', 'variant', 'summary', 'category', 'quality', 'project', 'notes', 'config', 'tags', 'add-tag', 'rm-tag', 'changelog'];
 const META_FLAGS = { summary: 'summary', category: 'category', reuse: 'reusability', quality: 'quality', project: 'project', notes: 'notes', config: 'config' };
 
 const c = process.stdout.isTTY && !process.env.NO_COLOR
@@ -81,7 +81,15 @@ async function send(method, p, body) {
     body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 300) throw new Error(`ref ambígua: ${data.candidates.map((x) => `${x.kind}:${x.ref} (#${x.id})`).join(', ')}`);
+  if (res.status === 300) {
+    const cs = data.candidates || [];
+    const kinds = [...new Set(cs.map((x) => x.kind))];
+    // Mesmo nome em tipos diferentes: sugere a ★ de cada tipo em vez de listar tudo.
+    const list = kinds.length > 1
+      ? kinds.map((k) => { const v = cs.filter((x) => x.kind === k); const r = v.find((x) => x.recommended) || v[0]; return `${k}:${r.ref.split('/')[0]} (★ ${r.ref.split('/')[1]}, ${v.length} variantes)`; }).join('  |  ')
+      : cs.map((x) => `${x.kind}:${x.ref}${x.recommended ? ' ★' : ''}`).join(', ');
+    throw new Error(`ref ambígua: ${list}`);
+  }
   if (res.status === 401) die(noAuthMsg(key, guest));
   if (!res.ok) throw new Error(data.error || String(res.status));
   return data;
@@ -131,6 +139,31 @@ function targetDir(root, item, flags) {
   const src = path.resolve(root, flags.dir || 'src');
   // Features: src/<Nome>. Libs: src/Libs (os arquivos da lib já vêm dentro da pasta <Nome>/).
   return item.kind === 'lib' ? path.join(src, 'Libs') : path.join(src, item.name);
+}
+
+// Arquivos de uma variante (para baixar só alguns). Retorna o item e [{path, size}].
+async function listFiles(ref) {
+  const item = await resolveItem(ref);
+  const files = await send('GET', `/api/items/${item.id}/tree`);
+  return { item, files };
+}
+
+// Baixa arquivos soltos de uma variante para o lugar onde o `add` os colocaria (ou --to <pasta>).
+// Não registra no modux.lock.json: é uma cópia avulsa, não uma instalação.
+async function getFiles(item, paths, flags, root) {
+  const base = path.resolve(flags.to && flags.to !== true ? path.resolve(flags.to) : targetDir(root, item, flags));
+  const out = [];
+  for (const p of paths) {
+    const dest = path.resolve(base, p);
+    if (!dest.startsWith(base + path.sep)) continue;
+    if (fs.existsSync(dest) && !flags.force) { console.log(c.yellow('pulado ') + ` ${p} ` + c.dim('(já existe; --force sobrescreve)')); continue; }
+    const body = await call(`/ai/file/${item.id}?path=${encodeURIComponent(p)}&v=${item.version}`);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, body);
+    out.push(dest);
+    console.log(`${c.green('baixado')} ${p} ${c.dim(`→ ${path.relative(root, dest) || dest}`)}`);
+  }
+  return out;
 }
 
 async function install(ref, flags, root, lock, seen = new Set()) {
@@ -382,6 +415,7 @@ const S = {
   tab: 0, q: '', typing: false, game: null,
   items: [], games: [], results: [], sel: [0, 0, 0], top: [0, 0, 0],
   modal: null, login: null, flash: '', flashT: null, who: '', root: null, lock: {}, loading: true,
+  vsel: {}, showRefs: false, files: null,
 };
 const TABS = ['Buscar', 'Jogos', 'Instalados'];
 const gameName = (slug) => S.games.find((g) => g.slug === slug)?.name || slug;
@@ -392,7 +426,15 @@ function current() {
   const l = listOf();
   const x = l[S.sel[S.tab]];
   if (!x) return null;
-  return S.tab === 2 ? itemById(x.id) || null : S.tab === 0 ? x : null;
+  return S.tab === 2 ? itemById(x.id) || null : S.tab === 0 ? variantOf(x) : null;
+}
+// Grupo = uma feature (kind+nome) com suas variantes: ★ primeiro, depois alternativas, referências de jogo por último.
+const TIER_ORDER = { recommended: 0, alternative: 1, reference: 2 };
+function groupVariants(g) { return S.showRefs ? g.all : g.all.filter((i) => i.tier !== 'reference' || i.recommended); }
+function variantOf(g) {
+  const vs = groupVariants(g);
+  const n = Math.max(0, Math.min(vs.length - 1, S.vsel[g.key] ?? 0));
+  return vs[n] || g.all[0];
 }
 function flash(msg) {
   S.flash = msg; clearTimeout(S.flashT);
@@ -414,9 +456,26 @@ function tuiFilter() {
     }
     if (ok) scored.push([score + (i.recommended ? 0.5 : 0) + (i.quality || 0) * 0.05, i]);
   }
+  // Agrupa por feature; a ordem do grupo segue a melhor variante encontrada.
+  const all = new Map();
+  for (const i of S.items) {
+    if (S.game && !(i.games || []).includes(S.game)) continue;
+    const key = `${i.kind}:${i.name}`;
+    if (!all.has(key)) all.set(key, { key, kind: i.kind, name: i.name, all: [], score: -1 });
+    all.get(key).all.push(i);
+  }
+  for (const g of all.values()) g.all.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || (b.quality || 0) - (a.quality || 0) || a.variant.localeCompare(b.variant));
+  for (const [sc, i] of scored) {
+    if (!S.showRefs && i.tier === 'reference' && !i.recommended) continue;
+    const g = all.get(`${i.kind}:${i.name}`);
+    if (sc > g.score) { g.score = sc; g.hit = i; }
+  }
+  const groups = [...all.values()].filter((g) => g.score >= 0);
+  // Com busca, abre o grupo já na variante que bateu.
+  if (terms.length) for (const g of groups) { const idx = groupVariants(g).indexOf(g.hit); if (idx >= 0) S.vsel[g.key] = idx; }
   S.results = terms.length
-    ? scored.sort((a, b) => b[0] - a[0]).map((x) => x[1])
-    : scored.map((x) => x[1]).sort((a, b) => a.name.localeCompare(b.name) || (b.recommended ? 1 : 0) - (a.recommended ? 1 : 0) || a.variant.localeCompare(b.variant));
+    ? groups.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    : groups.sort((a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind));
   S.sel[0] = Math.min(S.sel[0], Math.max(0, S.results.length - 1));
 }
 
@@ -437,11 +496,15 @@ async function tuiLoad() {
 }
 
 // ---------- desenho ----------
-function itemRows(i, selected, w) {
+function itemRows(g, selected, w) {
+  const i = variantOf(g);
+  const vs = groupVariants(g);
+  const idx = vs.indexOf(i);
   const bg = selected ? A.bg(K.sel) : '';
   const bar = selected ? paint(K.accent, '▌') : ' ';
   const right = `${i.kind !== 'feature' ? paint(K.info, i.kind === 'lib' ? 'lib ' : 'fw ') : ''}${dots(i.quality)} `;
-  const left = `${bar} ${bold(i.name)}${paint(K.faint, '/')}${paint(selected ? K.text : K.muted, i.variant)}${i.recommended ? paint(K.warn, ' ★') : ''}${i.visibility === 'private' ? paint(K.danger, ' privado') : ''}`;
+  const more = vs.length > 1 ? paint(K.faint, `  ${selected ? '‹ ' : ''}${idx + 1}/${vs.length}${selected ? ' ›' : ''}`) : '';
+  const left = `${bar} ${bold(i.name)}${paint(K.faint, '/')}${paint(selected ? K.text : K.muted, i.variant)}${i.recommended ? paint(K.warn, ' ★') : i.tier === 'reference' ? paint(K.faint, ' ref') : ''}${i.visibility === 'private' ? paint(K.danger, ' privado') : ''}${more}`;
   const l1 = fit(left, w - visLen(right)) + right;
   const l2 = `${selected ? paint(K.accent, '▌') : ' '}   ${paint(selected ? K.muted : K.faint, clean(i.summary) || 'sem descrição')}`;
   return [bg + fit(l1, w) + A.reset, bg + fit(l2, w) + A.reset];
@@ -478,6 +541,15 @@ function detailLines(i, w) {
   if (i.reason) { L.push(''); for (const ln of wrap(`★ ${i.reason}`, w)) L.push(paint(K.faint, ln)); }
   const e = S.lock[`${i.kind}:${i.name}`];
   if (e) { L.push(''); L.push(paint(K.ok, `✓ instalado ${e.ref} v${e.version} em ${e.path}`)); }
+  const g = S.results.find((x) => x.key === `${i.kind}:${i.name}`);
+  if (g && g.all.length > 1) {
+    head(`VARIANTES  ${paint(K.line, '← → troca')}${g.all.some((x) => x.tier === 'reference' && !x.recommended) ? paint(K.line, S.showRefs ? '  ·  e esconde referências' : '  ·  e mostra referências de jogo') : ''}`);
+    for (const v of groupVariants(g)) {
+      const mark = v.recommended ? paint(K.warn, '★') : v.tier === 'reference' ? paint(K.faint, '~') : paint(K.muted, '·');
+      const line = `${v === i ? paint(K.accent, '›') : ' '} ${mark} ${v === i ? bold(v.variant) : paint(K.muted, v.variant)}  ${paint(K.faint, `${gameName((v.games || [])[0] || '')} · q${v.quality} · ${v.lines}L`)}`;
+      L.push(fit(line, w).trimEnd());
+    }
+  }
   if ((i.games || []).length) {
     head('JOGOS');
     for (const ln of wrap(i.games.map((g, n) => (n === 0 ? `${gameName(g)} (origem)` : gameName(g))).join(', '), w)) L.push(paint(K.info, ln));
@@ -493,6 +565,22 @@ function detailLines(i, w) {
     head('API PÚBLICA');
     for (const a of i.publicApi.slice(0, 8)) L.push(paint(K.muted, '› ') + fit(clean(a), w - 2).trimEnd());
     if (i.publicApi.length > 8) L.push(paint(K.faint, `+${i.publicApi.length - 8}…`));
+  }
+  return L;
+}
+
+function filesPane(w, h) {
+  const F = S.files;
+  const L = [bold(paint(K.accent, `${F.item.name}/${F.item.variant}`)) + paint(K.muted, '  arquivos'), paint(K.faint, `baixa só os marcados para ${path.relative(S.root, targetDir(S.root, F.item, {})) || '.'} (não entra no lock)`), ''];
+  if (!F.list) { L.push(paint(K.muted, 'carregando…')); return L; }
+  const vis = Math.max(1, h - L.length);
+  if (F.sel < F.top) F.top = F.sel;
+  if (F.sel >= F.top + vis) F.top = F.sel - vis + 1;
+  for (let n = F.top; n < Math.min(F.list.length, F.top + vis); n++) {
+    const f = F.list[n]; const on = F.picked.has(f.path);
+    const line = `${n === F.sel ? paint(K.accent, '›') : ' '} ${on ? paint(K.accent, '■') : paint(K.line, '□')} ${n === F.sel ? bold(f.path) : f.path}`;
+    const size = paint(K.faint, ` ${(f.size / 1024).toFixed(1)} KB`);
+    L.push(fit(line, w - visLen(size)) + size);
   }
   return L;
 }
@@ -564,10 +652,12 @@ function frame() {
       const it = current();
       const x = listOf()[S.sel[S.tab]];
       let L = [];
-      if (S.tab === 1 && x) L = gameDetail(x, RW - 3);
+      if (S.files) L = filesPane(RW - 3, body - 2);
+      else if (S.tab === 1 && x) L = gameDetail(x, RW - 3);
       else if (it) L = detailLines(it, RW - 3);
       else if (S.tab === 2 && x) L = [bold(x.ref), paint(K.muted, 'não está mais no catálogo (removido ou privado)')];
-      const actions = S.tab === 0 && it ? keyHint([['⏎', 'instalar'], ['d', '+deps'], ['w', '+deps +wally'], ['o', 'abrir no site']])
+      const actions = S.files ? keyHint([['espaço', 'marcar'], ['a', 'todos'], ['⏎', 'baixar'], ['esc', 'voltar']])
+        : S.tab === 0 && it ? keyHint([['⏎', 'instalar'], ['d', '+deps'], ['w', '+wally'], ['f', 'arquivos'], ['o', 'site']])
         : S.tab === 1 && x ? keyHint([['⏎', 'filtrar busca por este jogo']])
           : S.tab === 2 && x ? keyHint([['u', 'atualizar'], ['x', 'remover'], ['o', 'abrir no site']]) : '';
       const room = body - (actions ? 2 : 0);
@@ -583,7 +673,7 @@ function frame() {
   rows.push(paint(K.line, '─'.repeat(W)));
   const hints = S.flash ? S.flash
     : S.typing ? keyHint([['digite', 'filtra'], ['↑↓', 'navegar'], ['⏎/esc', 'sair da busca']])
-      : S.tab === 0 ? keyHint([['/', 'buscar'], ['↑↓', 'navegar'], ['⏎', 'instalar'], ['d', '+deps'], ['tab', 'abas'], ['r', 'recarregar'], ['?', 'ajuda'], ['q', 'sair']])
+      : S.tab === 0 ? keyHint([['/', 'buscar'], ['↑↓', 'feature'], ['←→', 'variante'], ['⏎', 'instalar'], ['f', 'arquivos'], ['tab', 'abas'], ['?', 'ajuda'], ['q', 'sair']])
         : S.tab === 1 ? keyHint([['↑↓', 'navegar'], ['⏎', 'ver features'], ['tab', 'abas'], ['?', 'ajuda'], ['q', 'sair']])
           : keyHint([['u', 'atualizar'], ['U', 'atualizar tudo'], ['x', 'remover'], ['tab', 'abas'], ['q', 'sair']]);
   rows.push(fit(` ${hints}`, W));
@@ -702,6 +792,7 @@ function helpModal() {
       '',
       paint(K.faint, bold('BUSCAR')),
       keyHint([['⏎', 'instalar em src/'], ['d', 'com dependências'], ['w', 'deps + wally.toml'], ['o', 'abrir no site']]),
+      keyHint([['← →', 'trocar variante'], ['e', 'mostrar/esconder referências de jogo'], ['f', 'arquivos (baixar só alguns)']]),
       paint(K.faint, bold('JOGOS')),
       keyHint([['⏎', 'filtrar a busca pelo jogo']]),
       paint(K.faint, bold('INSTALADOS')),
@@ -714,7 +805,7 @@ function helpModal() {
 }
 
 // ---------- teclado ----------
-const HOTKEYS = new Set(['q', 'd', 'w', 'o', 'u', 'U', 'x', 'r', 'j', 'k', '?', '1', '2', '3', '/']);
+const HOTKEYS = new Set(['q', 'd', 'w', 'o', 'u', 'U', 'x', 'r', 'j', 'k', '?', '1', '2', '3', '/', 'e', 'f']);
 function move(delta) {
   const n = listOf().length;
   S.sel[S.tab] = Math.max(0, Math.min(n - 1, S.sel[S.tab] + delta));
@@ -756,6 +847,22 @@ async function onKey(str, key = {}) {
     if (str === 'f' && m.retry) return m.retry();
     return draw();
   }
+  if (S.files) {
+    const F = S.files; const n = F.list?.length || 0;
+    if (key.name === 'escape' || str === 'q') S.files = null;
+    else if (key.name === 'up' || str === 'k') F.sel = Math.max(0, F.sel - 1);
+    else if (key.name === 'down' || str === 'j') F.sel = Math.min(n - 1, F.sel + 1);
+    else if (key.name === 'space' || str === ' ') { const p = F.list?.[F.sel]?.path; if (p) { F.picked.has(p) ? F.picked.delete(p) : F.picked.add(p); F.sel = Math.min(n - 1, F.sel + 1); } }
+    else if (str === 'a') { if (F.picked.size === n) F.picked.clear(); else for (const f of F.list || []) F.picked.add(f.path); }
+    else if (key.name === 'return' && n) {
+      const paths = F.picked.size ? [...F.picked] : [F.list[F.sel].path];
+      const item = F.item; S.files = null;
+      const end = capture(`Baixando ${paths.length} ${paths.length === 1 ? 'arquivo' : 'arquivos'} de ${item.name}/${item.variant}`);
+      try { await getFiles(item, paths, {}, S.root); console.log(''); console.log(paint(K.ok, '✓ pronto')); } catch (e) { console.log(paint(K.danger, `erro: ${e.message}`)); } finally { end(); }
+      return;
+    }
+    return draw();
+  }
   if (S.typing) {
     if (key.name === 'escape' || key.name === 'return') S.typing = false;
     else if (key.name === 'backspace') { S.q = S.q.slice(0, -1); tuiFilter(); }
@@ -773,13 +880,18 @@ async function onKey(str, key = {}) {
     case 'home': S.sel[S.tab] = 0; break;
     case 'end': S.sel[S.tab] = Math.max(0, listOf().length - 1); break;
     case 'tab': S.tab = (S.tab + (key.shift ? 2 : 1)) % 3; break;
+    case 'left': case 'right': {
+      const g = S.tab === 0 ? S.results[S.sel[0]] : null;
+      if (g) { const n = groupVariants(g).length; S.vsel[g.key] = ((S.vsel[g.key] ?? 0) + (key.name === 'right' ? 1 : -1) + n) % n; }
+      break;
+    }
     case 'escape':
       if (S.game) { S.game = null; tuiFilter(); } else if (S.q) { S.q = ''; tuiFilter(); }
       break;
     case 'return': {
       if (S.tab === 0) { const it = current(); if (it) return tuiInstall(it); }
       if (S.tab === 1) { const g = S.games[S.sel[1]]; if (g) { S.game = g.slug; S.tab = 0; S.sel[0] = 0; S.top[0] = 0; tuiFilter(); } }
-      if (S.tab === 2) { const it = current(); if (it) { S.tab = 0; S.q = it.name; tuiFilter(); S.sel[0] = Math.max(0, S.results.findIndex((x) => x.id === it.id)); } }
+      if (S.tab === 2) { const it = current(); if (it) { S.tab = 0; S.q = it.name; tuiFilter(); const gi = S.results.findIndex((g) => g.key === `${it.kind}:${it.name}`); S.sel[0] = Math.max(0, gi); if (gi >= 0) S.vsel[S.results[gi].key] = Math.max(0, groupVariants(S.results[gi]).indexOf(it)); } }
       break;
     }
     default: {
@@ -794,6 +906,11 @@ async function onKey(str, key = {}) {
       else if (str === 'd' && S.tab === 0 && it) return tuiInstall(it, { deps: true });
       else if (str === 'w' && S.tab === 0 && it) return tuiInstall(it, { deps: true, wally: true });
       else if (str === 'o' && it) openUrl(`${loadConfig().url}/#/item/${it.id}`);
+      else if (str === 'e' && S.tab === 0) { S.showRefs = !S.showRefs; tuiFilter(); flash(paint(K.muted, S.showRefs ? 'mostrando referências de jogo (~)' : 'referências de jogo escondidas')); }
+      else if (str === 'f' && it && (S.tab === 0 || S.tab === 2)) {
+        S.files = { item: it, list: null, sel: 0, top: 0, picked: new Set() }; draw();
+        try { S.files.list = (await listFiles(String(it.id))).files; } catch (e) { S.files = null; flash(paint(K.danger, e.message)); }
+      }
       else if (str === 'u' && S.tab === 2 && e) return tuiUpdate([e]);
       else if (str === 'U' && S.tab === 2 && installed().length) return tuiUpdate(installed());
       else if (str === 'x' && S.tab === 2 && e) tuiRemove(e);
@@ -857,6 +974,8 @@ const HELP = `${c.bold('modux')} ${VERSION} — Modux Library CLI
   modux search <termos> [--kind feature|lib] [--cat camera] [--game sell-hotdogs] [--minq 3]
   modux games                      lista os jogos de origem (use em --game)
   modux info <ref>                 metadata, deps, API e arquivos
+  modux files <ref>                lista os arquivos de uma variante
+  modux get <ref> <arquivo|pasta/...> [--to <pasta>]  baixa só esses arquivos (ex.: shared/Net.luau)
   modux add <ref...> [opções]      baixa para src/<Nome> (libs em src/Libs)
       --deps        baixa também as dependências (variante do mesmo jogo, senão a ★)
       --force, -f   sobrescreve pasta existente
@@ -984,6 +1103,28 @@ async function main() {
       const it = await resolveItem(args[0]);
       console.log(c.bold(`${it.name}/${it.variant}`) + c.dim(` #${it.id}`));
       for (const v of it.versions) console.log(`  v${String(v.version).padEnd(4)} ${new Date(v.createdAt).toLocaleDateString('pt-BR')}  ${c.dim(`${v.files}f ${v.lines}L ${v.createdBy}`)}  ${v.changelog || ''}`);
+      break;
+    }
+    case 'files': case 'f': {
+      if (!args[0]) die('uso: modux files <ref>');
+      const { item, files } = await listFiles(args[0]);
+      console.log(c.bold(`${item.name}/${item.variant}`) + c.dim(` v${item.version} · ${files.length} arquivos`));
+      for (const f of files) console.log(`  ${f.path.padEnd(48)} ${c.dim(`${(f.size / 1024).toFixed(1)} KB`)}`);
+      console.log(c.dim(`
+baixar só alguns: modux get ${item.name}/${item.variant} <arquivo> [<arquivo>...]`));
+      break;
+    }
+    case 'get': {
+      const [ref, ...paths] = args;
+      if (!ref || !paths.length) die('uso: modux get <ref> <arquivo...> [--to <pasta>] [--force]   (veja os arquivos com: modux files <ref>)');
+      const root = projectRoot();
+      const { item, files } = await listFiles(ref);
+      const known = new Set(files.map((f) => f.path));
+      // Aceita caminho exato ou um prefixo de pasta (ex.: shared/ pega todos os shared).
+      const wanted = paths.flatMap((p) => (known.has(p) ? [p] : files.map((f) => f.path).filter((f) => f.startsWith(p.replace(/\/?$/, '/')))));
+      if (!wanted.length) die(`nenhum arquivo bate com: ${paths.join(', ')}`);
+      await getFiles(item, [...new Set(wanted)], flags, root);
+      console.log(c.dim('(cópia avulsa: não entra no modux.lock.json)'));
       break;
     }
     case 'games':

@@ -14,7 +14,13 @@ Biblioteca de sistemas prontos para jogos Roblox em Luau, no framework **Modux**
 
 Libs (Signal, Charm, Net, FSM, Promise…) são módulos de apoio que vão para `src/Libs`. O framework **Modux** é um item próprio (kind `framework`).
 
-**Variantes.** A mesma feature pode existir em vários jogos, com implementações diferentes. Cada uma é uma variante com ID curto: `Camera/shake`, `Camera/shoulder-tps`, `Ability/main` (`main` quando só existe uma).
+**Features e variantes.** O catálogo mostra **um card por feature** (Camera, Net, Profile…). A mesma feature pode existir em vários jogos, com implementações diferentes: cada uma é uma **variante**, com ID curto (`Camera/shake`, `Camera/shoulder-tps`, `Ability/main` quando só existe uma). Na página da feature, a ★ já vem selecionada; troque de variante pelas pílulas e compare tudo na aba **Comparar variantes**.
+
+**Três níveis de variante:**
+
+- **★ Recomendada**: uma por feature. É o ponto de partida; `modux add <Nome>` sem variante instala ela.
+- **Alternativa**: outra implementação reaproveitável (mais completa, mais simples, outro estilo).
+- **~ Referência de jogo**: específica de um jogo e não recomendada (ex.: os schemas de rede `Net/tycoon-schema`). Serve de exemplo, não para plugar direto. Fica recolhida e fora da busca; ligue "Mostrar referências de jogo" nos filtros para ver.
 
 **Como ler um card:**
 
@@ -56,14 +62,18 @@ modux login <site> <api-key>              # com key
 | `modux update [Nome...]` | atualiza o que está no lock para a última versão |
 | `modux list` | lista o que foi instalado neste projeto |
 | `modux remove <Nome>` | apaga os arquivos instalados (e pastas vazias) |
+| `modux files <ref>` | lista os arquivos de uma variante |
+| `modux get <ref> <arquivo|pasta/>... [--to <pasta>]` | baixa só esses arquivos (ex.: `shared/Net.luau`); cópia avulsa, não entra no lock |
 
 Opções do `add`: `--deps` (baixa as dependências também), `--wally` (completa o `wally.toml`), `--force`/`-f` (sobrescreve pasta existente), `--dir <pasta>` (padrão `src`), `-v <n>` (versão específica), `--docs` (inclui `feature.json`/`README.md`).
+
+**Interface interativa:** `modux` sem argumentos abre a TUI: abas Buscar, Jogos e Instalados, busca ao vivo, `←/→` troca a variante, `Enter` instala, `d` com dependências, `w` com dependências e wally, `f` lista os arquivos para baixar só alguns, `e` mostra as referências de jogo, `u`/`x` atualizam/removem na aba Instalados, `?` mostra todos os atalhos.
 
 **Onde os arquivos vão:** features em `src/<Nome>/` (client/server/shared), libs em `src/Libs/`, framework em `src/Modux/`. `feature.json` e `README.md` ficam de fora (o Rojo transformaria `.json` em ModuleScript), a não ser com `--docs`.
 
 **`modux.lock.json`** (na raiz do projeto): registra cada item instalado, com ref, versão, pasta e lista de arquivos. É o que permite `update` trocar só os arquivos certos e `remove` não deixar lixo. Versione no git.
 
-**`<ref>`** pode ser: id numérico, `Nome/variante`, `feature:Nome/variante`, `lib:Nome/variante`, ou só `Nome` quando existe uma variante. Se for ambígua, o CLI lista as opções.
+**`<ref>`** pode ser: id numérico, `Nome/variante`, `feature:Nome/variante`, `lib:Nome/variante`, ou só `Nome` (instala a ★). Se o nome existir como feature e como lib (ex.: `Net`), escolha o tipo: `feature:Net` ou `lib:Net`.
 
 **Escrita** (key de escrita)
 

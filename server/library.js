@@ -273,6 +273,7 @@ export function view(row) {
     id: row.id, kind: row.kind, name: row.name, variant: row.variant,
     ...merged,
     games: gameSlugsOf(merged),
+    tier: tierOf(merged),
     tags: JSON.parse(row.tags),
     visibility: row.visibility || 'public',
     version: row.latest, createdAt: row.created_at, updatedAt: row.updated_at, downloads: row.downloads,
@@ -297,14 +298,23 @@ export function resolveRef(ref, req) {
   if (/^\d+$/.test(ref)) return { item: getItem(ref, req) };
   const items = allItems(req);
   let kind = null;
-  const m = ref.match(/^(feature|lib):(.*)$/i);
+  const m = ref.match(/^(feature|lib|framework):(.*)$/i);
   if (m) { kind = m[1].toLowerCase(); ref = m[2]; }
   const [name, variant] = ref.toLowerCase().split('/');
   const matches = items.filter((i) => i.name.toLowerCase() === name && (!kind || i.kind === kind)
     && (!variant || i.variant === variant));
   if (matches.length === 1) return { item: matches[0] };
+  // Só o nome (sem variante): se for de um tipo só, usa a ★ recomendada.
+  if (!variant && matches.length > 1 && new Set(matches.map((i) => i.kind)).size === 1) {
+    const rec = matches.filter((i) => i.recommended);
+    if (rec.length === 1) return { item: rec[0], viaRecommended: true };
+  }
   return { item: null, candidates: matches };
 }
+
+// Nível da variante dentro da feature: recomendada, alternativa ou referência de jogo
+// (específica de um jogo e não recomendada: schemas/payloads, versões acopladas).
+export const tierOf = (i) => (i.recommended ? 'recommended' : i.reusability === 'game-specific' ? 'reference' : 'alternative');
 
 export function deleteItem(id) {
   db.prepare('DELETE FROM items WHERE id = ?').run(Number(id));

@@ -77,18 +77,49 @@ const state = {
   items: [],
   q: '',
   f: { kind: '', cat: new Set(), reuse: new Set(), game: new Set(), tag: new Set(), side: new Set(), minq: 0 },
+  showRefs: false, // variantes "referência de jogo" (específicas e não recomendadas) ficam escondidas por padrão
   games: [],
   sort: prefs.sort || 'relevance',
   view: prefs.view || 'grid',
   expanded: new Set(),
+  homeScroll: 0,
 };
 
 // ---------- roteamento ----------
+// #/pagina/id/aba?filtros  (os filtros da busca ficam na URL: dá para voltar e compartilhar)
 function route() {
-  const [, page, id, tab] = location.hash.split('/');
-  return { page: page || 'home', id, tab };
+  const [p, qs = ''] = location.hash.slice(1).split('?');
+  const [, page, id, tab] = (p || '/').split('/');
+  return { page: page || 'home', id, tab, qs };
 }
-window.addEventListener('hashchange', () => render());
+let lastQs = null;
+function applyQs(qs) {
+  const u = new URLSearchParams(qs);
+  const f = state.f;
+  state.q = u.get('q') || '';
+  f.kind = u.get('kind') || '';
+  f.minq = Number(u.get('minq')) || 0;
+  for (const k of ['cat', 'reuse', 'game', 'tag', 'side']) f[k] = new Set((u.get(k) || '').split(',').filter(Boolean));
+  state.showRefs = u.get('refs') === '1';
+  lastQs = qs;
+}
+function syncUrl() {
+  const r = route();
+  if (r.page !== 'home') return;
+  const f = state.f; const u = new URLSearchParams();
+  if (state.q) u.set('q', state.q);
+  if (f.kind) u.set('kind', f.kind);
+  if (f.minq) u.set('minq', f.minq);
+  for (const k of ['cat', 'reuse', 'game', 'tag', 'side']) if (f[k].size) u.set(k, [...f[k]].join(','));
+  if (state.showRefs) u.set('refs', '1');
+  const qs = u.toString();
+  lastQs = qs;
+  history.replaceState(null, '', `#/${qs ? `?${qs}` : ''}`);
+}
+window.addEventListener('hashchange', (e) => {
+  if (/#\/?(\?|$)/.test(new URL(e.oldURL).hash || '#/')) state.homeScroll = window.scrollY;
+  render();
+});
 
 async function boot() {
   try { state.me = await api('/api/me'); } catch { state.me = null; }
@@ -102,6 +133,10 @@ const gameName = (slug) => state.games.find((g) => g.slug === slug)?.name || slu
 const thumbUrl = (slug) => `/api/games/${encodeURIComponent(slug)}/thumb`;
 
 const isGuest = () => state.me?.role === 'guest';
+const TIER = { recommended: 0, alternative: 1, reference: 2 };
+const byTier = (a, b) => TIER[a.tier] - TIER[b.tier] || (b.quality || 0) - (a.quality || 0) || a.variant.localeCompare(b.variant);
+// Todas as variantes de uma feature (kind + nome), ★ primeiro.
+const variantsOf = (it) => state.items.filter((x) => x.kind === it.kind && x.name === it.name).sort(byTier);
 
 function render() {
   const r = route();
@@ -110,8 +145,13 @@ function render() {
   if (r.page === 'item') renderItem(r.id, r.tab || 'overview');
   else if (r.page === 'keys') renderKeys();
   else if (r.page === 'docs') renderDocs(r.id);
-  else if (r.page === 'game') { state.f.game = new Set([decodeURIComponent(r.id || '')]); renderHome(); }
-  else renderHome();
+  else if (r.page === 'games') renderGames();
+  else if (r.page === 'game') { state.f.game = new Set([decodeURIComponent(r.id || '')]); state.inGame = true; renderHome(); }
+  else {
+    if (r.qs !== lastQs || state.inGame) { applyQs(r.qs); state.inGame = false; }
+    renderHome();
+    if (state.homeScroll) { const y = state.homeScroll; state.homeScroll = 0; requestAnimationFrame(() => window.scrollTo(0, y)); }
+  }
 }
 
 // ---------- login ----------
@@ -162,45 +202,84 @@ function renderLogin() {
 let searchInput;
 function topbar(r) {
   searchInput = h('input', {
-    class: 'input', type: 'search', placeholder: 'Buscar feature, API, tag, projeto…', value: state.q, 'aria-label': 'Buscar',
-    oninput: (e) => { state.q = e.target.value; if (route().page !== 'home') location.hash = '#/'; else renderResults(); },
+    class: 'input', type: 'search', placeholder: 'Buscar features, APIs, jogos…', value: state.q, 'aria-label': 'Buscar',
+    oninput: (e) => {
+      state.q = e.target.value;
+      if (route().page !== 'home') { location.hash = '#/'; return; }
+      renderResults(); syncUrl();
+    },
   });
+  const isAdmin = state.me.role === 'admin';
+  const nav = (href, label, on) => h('a', { href, class: on ? 'on' : '' }, label);
   return h('header', { class: 'top' },
-    h('a', { class: 'logo', href: '#/' }, h('b', {}, 'M'), h('span', {}, 'Modux Library')),
-    r.page === 'home' && h('button', { class: 'btn ghost filters-toggle', onclick: () => document.querySelector('.side')?.classList.toggle('open'), 'aria-label': 'Filtros' }, svg(ICON.filter)),
+    h('a', { class: 'logo', href: '#/' }, h('b', {}, 'M'), h('span', {}, 'Modux')),
+    h('nav', { class: 'topnav' },
+      nav('#/', 'Explorar', r.page === 'home' || r.page === 'item'),
+      nav('#/games', 'Jogos', r.page === 'games' || r.page === 'game'),
+      nav('#/docs', 'Ajuda', r.page === 'docs')),
     h('div', { class: 'search' }, svg(ICON.search), searchInput, h('kbd', {}, '/')),
-    h('div', { class: 'spacer' }),
-    h('button', { class: 'btn', onclick: () => openCli(), title: 'Baixar o CLI' }, svg(ICON.terminal), h('span', { class: 'hide-sm' }, 'CLI')),
-    state.me.role === 'admin' && h('button', { class: 'btn primary', onclick: () => openUpload() }, svg(ICON.upload), h('span', { class: 'hide-sm' }, 'Enviar')),
-    h('a', { class: 'btn ghost', href: '#/docs', title: 'Ajuda e documentação', 'aria-label': 'Ajuda' }, svg(ICON.help)),
-    h('a', { class: 'btn ghost hide-sm', href: '#/keys', title: 'API para IA' }, svg(ICON.key)),
-    isGuest() && h('a', { class: 'btn ghost sm', href: '#/login' }, 'Admin'),
-    h('span', { class: 'user' }, isGuest() ? 'convidado' : state.me.username),
-    h('button', { class: 'btn ghost sm', onclick: async () => { await api('/api/logout', { method: 'POST' }); await boot(); } }, 'Sair'),
-  );
+    h('div', { class: 'top-actions' },
+      h('button', { class: 'btn', onclick: () => openCli(), title: 'Instalar o CLI' }, svg(ICON.terminal), h('span', { class: 'hide-sm' }, 'CLI')),
+      isAdmin && h('button', { class: 'btn primary', onclick: () => openUpload() }, svg(ICON.upload), h('span', { class: 'hide-sm' }, 'Enviar')),
+      accountMenu()));
+}
+
+// Menu da conta: agrupa API para IA, entrar como admin e sair.
+function accountMenu() {
+  const label = isGuest() ? 'convidado' : state.me.username;
+  const menu = h('div', { class: 'menu', hidden: true },
+    h('div', { class: 'menu-head' }, h('b', {}, label), h('span', {}, isGuest() ? 'só leitura' : 'administrador')),
+    h('a', { href: '#/keys' }, svg(ICON.key, 15), 'API para IA'),
+    h('a', { href: '#/docs' }, svg(ICON.help, 15), 'Ajuda e documentação'),
+    isGuest() && h('a', { href: '#/login' }, svg(ICON.upload, 15), 'Entrar como admin'),
+    h('button', { onclick: async () => { await api('/api/logout', { method: 'POST' }); await boot(); } }, 'Sair'));
+  const btn = h('button', {
+    class: 'btn ghost acct', 'aria-haspopup': 'menu',
+    onclick: (e) => {
+      e.stopPropagation(); menu.hidden = !menu.hidden;
+      if (!menu.hidden) setTimeout(() => document.addEventListener('click', () => { menu.hidden = true; }, { once: true }));
+    },
+  }, h('span', { class: 'avatar' }, label[0].toUpperCase()), h('span', { class: 'hide-sm' }, label), '▾');
+  return h('div', { class: 'acct-wrap' }, btn, menu);
 }
 document.addEventListener('keydown', (e) => {
   if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) { e.preventDefault(); searchInput?.focus(); }
   if (e.key === 'Escape') document.querySelector('.modal-bg')?.remove();
 });
 
-// ---------- home ----------
+// ---------- explorar ----------
+// Busca nas variantes (respeitando os filtros) e agrupa por feature: um card por kind+nome.
 function query() {
   const f = state.f;
   let list = filterItems(state.items, {
     kind: f.kind, cat: [...f.cat].join(','), reuse: [...f.reuse].join(','),
     tag: [...f.tag].join(','), side: [...f.side].join(','), game: [...f.game].join(','), minq: f.minq,
+    tier: state.showRefs ? '' : 'recommended,alternative',
   });
   list = search(list, state.q);
+  const groups = new Map();
+  for (const i of list) {
+    const key = `${i.kind}:${i.name}`;
+    if (!groups.has(key)) groups.set(key, { key, kind: i.kind, name: i.name, hits: [] });
+    groups.get(key).hits.push(i);
+  }
+  const out = [...groups.values()].map((g) => {
+    const all = variantsOf(g.hits[0]);
+    // Sem busca, o card mostra a ★; com busca, a variante que bateu melhor.
+    // Se a busca casou o próprio nome da feature, todas as variantes empatam: mostra a ★.
+    const nameHit = state.q && state.q.trim().toLowerCase().split(/\s+/).every((t) => g.name.toLowerCase().includes(t));
+    const hit = state.q && !nameHit ? g.hits[0] : (g.hits.find((x) => x.recommended) || [...g.hits].sort(byTier)[0]);
+    const shown = state.showRefs ? all : all.filter((x) => x.tier !== 'reference' || x.recommended);
+    return { ...g, all, shown, hit };
+  });
   const by = {
-    name: (a, b) => a.name.localeCompare(b.name) || (b.recommended ? 1 : 0) - (a.recommended ? 1 : 0) || a.variant.localeCompare(b.variant),
-    quality: (a, b) => (b.quality || 0) - (a.quality || 0) || a.name.localeCompare(b.name),
-    updated: (a, b) => b.updatedAt - a.updatedAt,
-    lines: (a, b) => b.lines - a.lines,
-    downloads: (a, b) => b.downloads - a.downloads,
+    name: (a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind),
+    quality: (a, b) => (b.hit.quality || 0) - (a.hit.quality || 0) || a.name.localeCompare(b.name),
+    updated: (a, b) => b.hit.updatedAt - a.hit.updatedAt,
+    variants: (a, b) => b.shown.length - a.shown.length || a.name.localeCompare(b.name),
   }[state.sort === 'relevance' && !state.q ? 'name' : state.sort];
-  if (by) list = [...list].sort(by);
-  return list;
+  if (by) out.sort(by);
+  return { groups: out, variants: list.length };
 }
 
 function counts(items, fn) {
@@ -208,17 +287,18 @@ function counts(items, fn) {
   for (const i of items) for (const v of [fn(i)].flat()) if (v) m.set(v, (m.get(v) || 0) + 1);
   return [...m].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(b[0]));
 }
+const refresh = () => { renderHome(); syncUrl(); };
 
 function facet(title, key, entries, label = (x) => x, limit = 8) {
   const set = state.f[key];
   const open = state.expanded.has(key);
   const shown = open ? entries : entries.slice(0, limit);
   return [
-    h('h4', {}, title, set.size ? h('button', { onclick: () => { set.clear(); renderHome(); } }, 'limpar') : null),
+    h('h4', {}, title, set.size ? h('button', { onclick: () => { set.clear(); refresh(); } }, 'limpar') : null),
     h('div', { class: 'facet' },
       shown.map(([v, n]) => h('button', {
         class: set.has(v) ? 'on' : '',
-        onclick: () => { set.has(v) ? set.delete(v) : set.add(v); renderHome(); },
+        onclick: () => { set.has(v) ? set.delete(v) : set.add(v); refresh(); },
       }, h('span', {}, label(v)), h('span', {}, n))),
       entries.length > limit && h('button', { class: 'more', onclick: () => { open ? state.expanded.delete(key) : state.expanded.add(key); renderHome(); } },
         h('span', {}, open ? 'mostrar menos' : `+${entries.length - limit} mais`), h('span')),
@@ -227,20 +307,32 @@ function facet(title, key, entries, label = (x) => x, limit = 8) {
 }
 
 function renderHome() {
-  const all = state.items;
+  // Facetas contam features (um por nome), não variantes.
+  const base = state.items.filter((i) => state.showRefs || i.tier !== 'reference' || i.recommended);
+  const uniq = (fn) => {
+    const m = new Map();
+    for (const i of base) for (const v of [fn(i)].flat()) if (v) { if (!m.has(v)) m.set(v, new Set()); m.get(v).add(`${i.kind}:${i.name}`); }
+    return [...m].map(([k, s]) => [k, s.size]).sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(b[0]));
+  };
   const f = state.f;
+  const refCount = state.items.filter((i) => i.tier === 'reference' && !i.recommended).length;
+  const more = ['reuse', 'side', 'tag'].some((k) => f[k].size);
   const side = h('aside', { class: 'side' },
-    h('h4', {}, 'Tipo'),
-    h('div', { class: 'seg' }, [['', 'Todos'], ['feature', 'Features'], ['lib', 'Libs'], ['framework', 'Framework']].map(([v, l]) =>
-      h('button', { class: f.kind === v ? 'on' : '', onclick: () => { f.kind = v; renderHome(); } }, l))),
+    h('div', { class: 'seg' }, [['', 'Tudo'], ['feature', 'Features'], ['lib', 'Libs']].map(([v, l]) =>
+      h('button', { class: f.kind === v ? 'on' : '', onclick: () => { f.kind = v; refresh(); } }, l))),
+    facet('Categoria', 'cat', uniq((i) => i.category)),
+    facet('Jogo', 'game', uniq((i) => i.games), gameName, 6),
     h('h4', {}, 'Qualidade mínima'),
-    h('div', { class: 'seg' }, [0, 2, 3, 4, 5].map((q) =>
-      h('button', { class: f.minq === q ? 'on' : '', onclick: () => { f.minq = q; renderHome(); } }, q ? `${q}+` : 'Todas'))),
-    facet('Categoria', 'cat', counts(all, (i) => i.category)),
-    facet('Reusabilidade', 'reuse', counts(all, (i) => i.reusability), (v) => REUSE[v]?.[1] || v),
-    facet('Lado', 'side', counts(all, (i) => i.sides)),
-    facet('Tags', 'tag', counts(all, (i) => i.tags)),
-    facet('Jogo', 'game', counts(all, (i) => i.games), gameName),
+    h('div', { class: 'seg' }, [0, 3, 4, 5].map((q) =>
+      h('button', { class: f.minq === q ? 'on' : '', onclick: () => { f.minq = q; refresh(); } }, q ? `${q}+` : 'Todas'))),
+    h('label', { class: 'toggle', title: 'Variantes específicas de um jogo (schemas, payloads, versões acopladas). Servem de exemplo, não para plugar direto.' },
+      h('input', { type: 'checkbox', checked: state.showRefs || undefined, onchange: (e) => { state.showRefs = e.target.checked; refresh(); } }),
+      h('span', {}, 'Mostrar referências de jogo', h('small', {}, ` ${refCount}`))),
+    h('details', { class: 'more-filters', open: more || undefined },
+      h('summary', {}, 'Mais filtros'),
+      facet('Reusabilidade', 'reuse', uniq((i) => i.reusability), (v) => REUSE[v]?.[1] || v),
+      facet('Lado', 'side', uniq((i) => i.sides)),
+      facet('Packages e libs', 'tag', uniq((i) => i.tags), (v) => v, 6)),
   );
   const main = h('main', { class: 'main' }, h('div', { id: 'results' }));
   const shell = h('div', { class: 'shell' }, side, main);
@@ -252,54 +344,73 @@ function renderHome() {
 function renderResults() {
   const box = document.getElementById('results');
   if (!box) return;
-  const list = query();
+  const { groups, variants } = query();
   const f = state.f;
   const active = [
     ...[...f.cat].map((v) => ['cat', v, v]), ...[...f.reuse].map((v) => ['reuse', v, REUSE[v]?.[1] || v]),
-    ...[...f.side].map((v) => ['side', v, v]), ...[...f.tag].map((v) => ['tag', v, '#' + v]),
+    ...[...f.side].map((v) => ['side', v, v]), ...[...f.tag].map((v) => ['tag', v, v]),
     ...[...f.game].map((v) => ['game', v, gameName(v)]),
   ];
   const sel = h('select', { 'aria-label': 'Ordenar', onchange: (e) => { state.sort = prefs.sort = e.target.value; savePrefs(); renderResults(); } },
-    [['relevance', 'Relevância'], ['name', 'Nome'], ['quality', 'Qualidade'], ['updated', 'Atualizados'], ['lines', 'Tamanho'], ['downloads', 'Downloads']]
+    [['relevance', 'Relevância'], ['name', 'Nome'], ['quality', 'Qualidade'], ['variants', 'Mais variantes'], ['updated', 'Atualizados']]
       .map(([v, l]) => h('option', { value: v, selected: state.sort === v }, l)));
-  const viewBtn = (v, icon) => h('button', { class: `btn ghost sm ${state.view === v ? 'on' : ''}`, 'aria-label': v, style: state.view === v ? 'color:var(--text)' : '', onclick: () => { state.view = prefs.view = v; savePrefs(); renderResults(); } }, svg(icon, 15));
-  const MAX = 300;
+  const viewBtn = (v, icon) => h('button', { class: `btn ghost sm ${state.view === v ? 'on' : ''}`, 'aria-label': v === 'grid' ? 'Grade' : 'Lista', onclick: () => { state.view = prefs.view = v; savePrefs(); renderResults(); } }, svg(icon, 15));
+  const MAX = 240;
   const r = route();
   const oneGame = f.game.size === 1 ? state.games.find((g) => g.slug === [...f.game][0]) : null;
   const pristine = !state.q && !f.kind && !f.minq && ['cat', 'reuse', 'game', 'tag', 'side'].every((k) => !f[k].size);
-  box.replaceChildren(...[
-    oneGame ? gameHeader(oneGame) : null,
-    pristine && r.page === 'home' && state.games.length ? gamesGrid() : null,
+  setKids(box,
+    oneGame && gameHeader(oneGame),
+    pristine && r.page === 'home' && hero(),
     h('div', { class: 'bar' },
-      h('span', { class: 'count' }, h('b', {}, list.length), ` de ${state.items.length}`),
-      h('div', { class: 'active-filters' }, active.map(([k, v, l]) => h('span', { class: 'chip', title: 'remover', onclick: () => { f[k].delete(v); if (k === 'game' && route().page === 'game') location.hash = '#/'; else renderHome(); } }, l, ' ×'))),
-      h('div', { class: 'spacer', style: 'flex:1' }),
+      h('button', { class: 'btn sm filters-toggle', onclick: () => document.querySelector('.side')?.classList.toggle('open') }, svg(ICON.filter, 14), 'Filtros'),
+      h('span', { class: 'count' }, h('b', {}, groups.length), ` ${groups.length === 1 ? 'feature' : 'features'}`, h('span', { class: 'faint' }, ` · ${variants} variantes`)),
+      h('div', { class: 'active-filters' }, active.map(([k, v, l]) => h('button', { class: 'chip', title: 'remover filtro', onclick: () => { f[k].delete(v); if (k === 'game' && route().page === 'game') location.hash = '#/'; else refresh(); } }, l, ' ×'))),
+      h('div', { style: 'flex:1' }),
       sel, viewBtn('grid', ICON.grid), viewBtn('list', ICON.list)),
-    !list.length ? h('div', { class: 'empty' }, state.items.length ? 'Nada encontrado com esses filtros.' : 'Biblioteca vazia. Envie a primeira feature.')
+    !groups.length ? h('div', { class: 'empty' }, state.items.length
+      ? ['Nada encontrado. ', !state.showRefs && h('button', { class: 'linkish', onclick: () => { state.showRefs = true; refresh(); } }, 'Incluir referências de jogo')]
+      : 'Biblioteca vazia. Envie a primeira feature.')
       : state.view === 'list'
-        ? h('div', { class: 'list' }, list.slice(0, MAX).map(row))
-        : h('div', { class: 'grid' }, list.slice(0, MAX).map(card)),
-    list.length > MAX && h('p', { class: 'muted', style: 'text-align:center;margin-top:16px' }, `Mostrando ${MAX}. Refine a busca para ver o resto.`),
-  ].filter((x) => x instanceof Node));
+        ? h('div', { class: 'list' }, groups.slice(0, MAX).map(row))
+        : h('div', { class: 'grid' }, groups.slice(0, MAX).map(card)),
+    groups.length > MAX && h('p', { class: 'muted', style: 'text-align:center;margin-top:16px' }, `Mostrando ${MAX}. Refine a busca para ver o resto.`),
+  );
 }
 
-// Grade de jogos (home sem filtros) e cabeçalho da página do jogo.
-function gamesGrid() {
-  return h('section', { class: 'games' },
-    h('div', { class: 'games-head' }, h('h2', {}, 'Jogos'), h('span', { class: 'muted' }, `${state.games.length} jogos de origem`)),
+// Home sem filtros: chamada, atalhos por categoria e uma faixa de jogos.
+function hero() {
+  const feats = new Set(state.items.map((i) => `${i.kind}:${i.name}`)).size;
+  const cats = counts([...new Map(state.items.map((i) => [`${i.kind}:${i.name}`, i])).values()], (i) => i.category).slice(0, 12);
+  return h('section', { class: 'hero' },
+    h('h1', {}, 'O que você vai construir hoje?'),
+    h('p', { class: 'muted' }, `${feats} sistemas prontos para Roblox, de ${state.games.length} jogos. Escolha a ★ recomendada e instale com `, h('code', {}, 'modux add <Nome>'), '.'),
+    h('div', { class: 'cat-chips' }, cats.map(([c, n]) => h('button', { class: 'cat-chip', onclick: () => { state.f.cat = new Set([c]); refresh(); } }, c, h('span', {}, n)))),
+    state.games.length > 0 && h('div', { class: 'games-strip' },
+      h('div', { class: 'strip-head' }, h('b', {}, 'Por jogo'), h('a', { href: '#/games' }, 'ver todos →')),
+      h('div', { class: 'strip' }, state.games.map((g) => h('a', { class: 'strip-game', href: `#/game/${g.slug}`, title: `${g.name}: ${g.features} features` },
+        h('img', { src: thumbUrl(g.slug), alt: '', loading: 'lazy', width: 56, height: 56 }), h('span', {}, g.name))))));
+}
+
+function renderGames() {
+  const main = h('main', { class: 'main detail' },
+    h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Explorar'), ' › Jogos'),
+    h('h1', { class: 'page-title' }, 'Jogos'),
+    h('p', { class: 'muted', style: 'margin:-6px 0 18px' }, 'De onde vieram as features. Abra um jogo para ver tudo que saiu dele.'),
     h('div', { class: 'games-grid' }, state.games.map((g) => h('a', { class: 'game', href: `#/game/${g.slug}`, title: g.name },
       h('img', { src: thumbUrl(g.slug), alt: '', loading: 'lazy', width: 96, height: 96 }),
-      h('b', {}, g.name), h('span', {}, `${g.features} features · ${g.variants} variantes`)))));
+      h('b', {}, g.name), h('span', {}, `${g.features} features`)))));
+  $app.append(main);
 }
 
 function gameHeader(g) {
   const isAdmin = state.me.role === 'admin';
   return h('section', { class: 'game-hero' },
-    h('img', { src: thumbUrl(g.slug) + '?t=' + Date.now(), alt: '', width: 112, height: 112 }),
+    h('img', { src: thumbUrl(g.slug) + '?t=' + Date.now(), alt: '', width: 96, height: 96 }),
     h('div', {},
-      h('div', { class: 'crumbs', style: 'margin:0 0 4px' }, h('a', { href: '#/' }, 'Biblioteca'), ' / Jogos'),
+      h('div', { class: 'crumbs', style: 'margin:0 0 4px' }, h('a', { href: '#/games' }, 'Jogos'), ' › ', g.name),
       h('h1', {}, g.name),
-      h('p', { class: 'muted', style: 'margin:4px 0 0' }, `${g.features} features e ${g.variants} variantes vieram deste jogo (${g.origin} originais, o resto idêntico em outros projetos).`),
+      h('p', { class: 'muted', style: 'margin:4px 0 0' }, `${g.features} features vieram deste jogo (${g.origin} originais; o resto é idêntico em outros projetos).`),
       isAdmin && h('div', { class: 'game-admin' },
         h('button', { class: 'btn sm', onclick: () => openGameEdit(g) }, 'Thumbnail / universeId'))));
 }
@@ -330,32 +441,38 @@ function openGameEdit(g) {
       }, 'Salvar')));
 }
 
-const gameChips = (i, max = 2) => {
-  const gs = i.games || [];
-  return [gs.slice(0, max).map((g) => h('span', { class: 'chip game-chip', title: 'Jogo' }, gameName(g))), gs.length > max ? h('span', { class: 'chip', title: gs.slice(max).map(gameName).join(', ') }, `+${gs.length - max}`) : null];
-};
+const variantLabel = (i) => (i.variant === 'main' ? 'única' : i.variant);
+const kindBadge = (k) => k !== 'feature' && h('span', { class: `kind kind-${k}` }, k === 'lib' ? 'lib' : 'framework');
 
-function card(i) {
+function card(g) {
+  const i = g.hit;
+  const n = g.shown.length;
   return h('a', { class: 'card', href: `#/item/${i.id}` },
-    h('div', { class: 'head' },
-      h('h3', {}, i.kind !== 'feature' && h('span', { class: 'kind-L', title: i.kind }, i.kind + ' · '), i.name),
-      dots(i.quality)),
-    h('div', { class: 'variant' }, i.recommended && h('span', { title: i.reason || 'Variante recomendada', style: 'color:var(--warn)' }, '★ '), i.variant),
+    h('div', { class: 'head' }, h('h3', {}, g.name, kindBadge(g.kind)), dots(i.quality)),
+    // Linha de variante só quando há escolha (mais de uma variante).
+    n > 1 && h('div', { class: 'variant' },
+      i.recommended ? h('span', { class: 'star', title: i.reason || 'Variante recomendada' }, '★') : i.tier === 'reference' ? h('span', { class: 'ref', title: 'Referência de jogo' }, '~') : null,
+      variantLabel(i),
+      h('span', { class: 'nvar' }, `${n} variantes`)),
     h('p', {}, i.summary || h('span', { class: 'faint' }, 'Sem descrição')),
-    h('div', { class: 'meta' }, i.visibility === 'private' && h('span', { class: 'chip S', title: 'Só admin e API keys veem' }, 'privado'), h('span', { class: 'chip' }, i.category), reuseChip(i.reusability), i.tags.slice(0, 3).map((t) => h('span', { class: 'chip accent' }, t))),
-    h('div', { class: 'meta' }, gameChips(i)),
-    h('div', { class: 'foot' }, h('span', {}, `${i.sides.join(' · ') || '—'}`), h('span', {}, `${fmtNum(i.lines)} linhas · v${i.version}`)));
+    h('div', { class: 'meta' },
+      i.visibility === 'private' && h('span', { class: 'chip S', title: 'Só admin e API keys veem' }, 'privado'),
+      h('span', { class: 'chip' }, i.category), reuseChip(i.reusability)),
+    h('div', { class: 'foot' },
+      h('span', { class: 'game-from' }, (i.games || [])[0] ? gameName(i.games[0]) : '—', (i.games || []).length > 1 ? h('span', { class: 'faint' }, ` +${i.games.length - 1}`) : null),
+      h('span', {}, `${fmtNum(i.lines)} linhas`)));
 }
-function row(i) {
+function row(g) {
+  const i = g.hit;
   return h('a', { class: 'row', href: `#/item/${i.id}` },
-    h('div', {}, h('b', {}, i.name), ' ', h('span', { class: 'faint mono', style: 'font-size:12px' }, i.variant)),
+    h('div', {}, h('b', {}, g.name), kindBadge(g.kind), ' ', h('span', { class: 'faint mono', style: 'font-size:12px' }, i.recommended ? '★ ' : '', variantLabel(i)), g.shown.length > 1 ? h('span', { class: 'nvar' }, ` ${g.shown.length}`) : null),
     h('div', { class: 's' }, i.summary),
     h('div', {}, h('span', { class: 'chip' }, i.category)),
     dots(i.quality),
     h('div', { class: 'faint mono', style: 'font-size:12px;text-align:right' }, fmtNum(i.lines) + 'L'));
 }
 
-// ---------- detalhe ----------
+// ---------- feature (página do item) ----------
 async function renderItem(id, tab) {
   const main = h('main', { class: 'main detail' }, h('p', { class: 'muted' }, 'Carregando…'));
   $app.append(main);
@@ -363,29 +480,67 @@ async function renderItem(id, tab) {
   try { it = await api(`/api/items/${id}`); } catch (e) { setKids(main, h('div', { class: 'empty' }, e.message)); return; }
   const isAdmin = state.me.role === 'admin';
   const docs = Object.values(it.docs);
+  const all = variantsOf(it).length ? variantsOf(it) : [it];
+  const rec = all.find((x) => x.recommended);
+  const main3 = all.filter((x) => x.tier !== 'reference' || x.recommended || x.id === it.id);
+  const refs = all.filter((x) => x.tier === 'reference' && !x.recommended && x.id !== it.id);
   const ref = `${it.name}/${it.variant}`;
-  const cmd = `modux add ${ref}`;
-  const tabs = [['overview', 'Visão geral'], ['files', 'Arquivos', it.files], ['versions', 'Versões', it.versions.length], ['ai', 'Para IA']];
+  const kindRef = it.kind === 'feature' ? ref : `${it.kind}:${ref}`;
+  const cmd = `modux add ${kindRef}`;
+  const tabs = [['overview', 'Visão geral'], ['files', 'Arquivos', it.files], all.length > 1 && ['compare', 'Comparar variantes', all.length], ['versions', 'Versões', it.versions.length], ['ai', 'Para IA']].filter(Boolean);
   const body = h('div');
-  setKids(main, 
-    h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Biblioteca'), ' / ', it.kind === 'lib' ? 'Libs' : 'Features', ' / ', it.name),
+  const pill = (v) => h('a', {
+    class: `vpill ${v.id === it.id ? 'on' : ''} ${v.tier}`, href: `#/item/${v.id}${tab && tab !== 'overview' ? `/${tab}` : ''}`,
+    title: v.reason || v.summary,
+  }, v.recommended ? h('span', { class: 'star' }, '★') : v.tier === 'reference' ? h('span', { class: 'ref' }, '~') : null, variantLabel(v),
+  h('span', { class: 'vgame' }, gameName((v.games || [])[0] || '')));
+  const note = it.recommended
+    ? h('p', { class: 'vnote rec' }, h('b', {}, '★ Recomendada'), it.reason ? ` · ${it.reason}` : '')
+    : it.tier === 'reference'
+      ? h('p', { class: 'vnote ref' }, h('b', {}, '~ Referência de jogo'), ` · específica de ${gameName((it.games || [])[0] || '')}: serve de exemplo, não para plugar direto.`, rec ? [' Comece pela ', h('a', { href: `#/item/${rec.id}` }, `★ ${variantLabel(rec)}`), '.'] : '')
+      : h('p', { class: 'vnote alt' }, h('b', {}, 'Alternativa'), it.reason ? ` · ${it.reason}` : '', rec ? [' · Recomendada: ', h('a', { href: `#/item/${rec.id}` }, `★ ${variantLabel(rec)}`)] : '');
+
+  setKids(main,
+    h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Explorar'), ' › ', h('a', { href: `#/?cat=${encodeURIComponent(it.category)}` }, it.category), ' › ', it.name),
     h('div', { class: 'dhead' },
-      h('div', {},
-        h('h1', {}, it.name, h('small', {}, it.variant), it.recommended && h('small', { style: 'color:var(--warn)', title: 'Variante recomendada' }, '★ recomendada')),
-        it.reason && h('p', { class: 'muted', style: 'margin:4px 0 0;font-size:13px' }, it.reason),
+      h('div', { class: 'dtitle' },
+        h('h1', {}, it.name, kindBadge(it.kind), it.visibility === 'private' && h('span', { class: 'chip S', title: 'Só admin e API keys veem' }, 'privado')),
         h('p', { class: 'lead' }, it.summary || 'Sem descrição.'),
-        h('div', { class: 'taglist' }, it.visibility === 'private' && h('span', { class: 'chip S', title: 'Só admin e API keys veem' }, 'privado'), h('span', { class: 'chip' }, it.kind), h('span', { class: 'chip' }, it.category), reuseChip(it.reusability),
-          h('span', { class: 'chip' }, dots(it.quality)), it.tags.map((t) => h('span', { class: 'chip accent' }, t)))),
-      h('div', { class: 'actions' },
-        h('button', { class: 'btn', title: ref, onclick: () => copy(ref, 'ID copiado') }, svg(ICON.copy, 15), 'Copiar ID'),
-        h('button', { class: 'btn', title: cmd, onclick: () => copy(cmd, 'Comando copiado') }, svg(ICON.terminal, 15), 'Copiar comando'),
-        h('a', { class: 'btn primary', href: `/api/items/${it.id}/download` }, svg(ICON.download), 'Baixar v' + it.version),
-        isAdmin && h('button', { class: 'btn', onclick: () => openUpload(it) }, svg(ICON.upload), 'Nova versão'),
-        isAdmin && h('button', { class: 'btn', onclick: () => openEdit(it) }, 'Editar'))),
+        h('div', { class: 'taglist' }, h('span', { class: 'chip' }, it.category), reuseChip(it.reusability), h('span', { class: 'chip', title: `Qualidade ${it.quality}/5` }, dots(it.quality)),
+          h('span', { class: 'chip' }, (it.sides || []).join(' · ') || '—'), h('span', { class: 'chip' }, `${fmtNum(it.lines)} linhas`))),
+      h('div', { class: 'install' },
+        h('div', { class: 'install-label' }, 'Instalar no projeto'),
+        h('div', { class: 'cmd big' }, h('code', {}, cmd), h('button', { class: 'btn sm primary', onclick: () => copy(cmd, 'Comando copiado') }, svg(ICON.copy, 14), 'Copiar')),
+        h('div', { class: 'cmd' }, h('code', {}, `${cmd} --deps --wally`), h('button', { class: 'btn ghost sm', 'aria-label': 'Copiar com dependências', onclick: () => copy(`${cmd} --deps --wally`, 'Comando copiado') }, svg(ICON.copy, 14))),
+        h('div', { class: 'install-more' },
+          h('a', { class: 'btn ghost sm', href: `/api/items/${it.id}/download` }, svg(ICON.download, 14), 'Baixar .zip'),
+          h('button', { class: 'btn ghost sm', onclick: () => copy(kindRef, 'ID copiado') }, svg(ICON.copy, 14), 'Copiar ID'),
+          isAdmin && h('button', { class: 'btn ghost sm', onclick: () => openUpload(it) }, svg(ICON.upload, 14), 'Nova versão'),
+          isAdmin && h('button', { class: 'btn ghost sm', onclick: () => openEdit(it) }, 'Editar')))),
+    all.length > 1 && h('section', { class: 'variants' },
+      h('div', { class: 'variants-head' }, h('b', {}, `${all.length} variantes`), h('span', { class: 'faint' }, 'mesma feature, implementações de jogos diferentes')),
+      h('div', { class: 'vpills' }, main3.map(pill),
+        refs.length > 0 && h('details', { class: 'vrefs' }, h('summary', {}, `~ ${refs.length} referência${refs.length > 1 ? 's' : ''} de jogo`), h('div', { class: 'vpills' }, refs.map(pill)))),
+      note),
+    all.length <= 1 && it.reason && h('p', { class: 'vnote rec' }, it.reason),
     h('nav', { class: 'tabs' }, tabs.map(([k, l, n]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { location.hash = `#/item/${it.id}/${k}`; } }, l, n != null && h('span', {}, n)))),
     body);
 
   if (tab === 'files') return renderFiles(it, body);
+  if (tab === 'compare') {
+    const rows = all.map((v) => h('tr', { class: v.id === it.id ? 'on' : '' },
+      h('td', {}, h('a', { href: `#/item/${v.id}/compare` }, v.recommended ? '★ ' : v.tier === 'reference' ? '~ ' : '', variantLabel(v))),
+      h('td', {}, gameName((v.games || [])[0] || '')),
+      h('td', {}, REUSE[v.reusability]?.[1] || v.reusability),
+      h('td', {}, dots(v.quality)),
+      h('td', { class: 'mono' }, fmtNum(v.lines)),
+      h('td', {}, (v.sides || []).join(' · ')),
+      h('td', { class: 'why' }, v.reason || v.summary)));
+    body.append(h('div', { class: 'box', style: 'overflow:auto' }, h('table', { class: 'compare' },
+      h('thead', {}, h('tr', {}, ['Variante', 'Jogo', 'Reuso', 'Qualidade', 'Linhas', 'Lados', 'Por quê / o que faz'].map((t) => h('th', {}, t)))),
+      h('tbody', {}, rows))));
+    return;
+  }
   if (tab === 'versions') {
     body.append(h('div', { class: 'versions' }, it.versions.map((v) => h('div', { class: 'version' },
       h('div', {}, h('b', {}, `v${v.version}`), ' ', h('span', { class: 'muted' }, v.changelog || '—'),
@@ -402,42 +557,43 @@ async function renderItem(id, tab) {
       ['Um arquivo', `${base}/ai/file/${it.id}?path=<caminho>`],
     ];
     body.append(h('div', { class: 'box' }, h('h4', {}, 'Endpoints desta variante'),
-      h('p', { class: 'muted', style: 'margin-top:0' }, 'Texto plano, sem JSON. Header: Authorization: Bearer <api key>. Guia completo em ', h('a', { href: '/llms.txt', target: '_blank', style: 'color:var(--accent)' }, '/llms.txt'), '.'),
+      h('p', { class: 'muted', style: 'margin-top:0' }, 'Texto plano, sem JSON. Auth: Bearer <api key> ou x-mx-guest <token>. Guia em ', h('a', { href: '/llms.txt', target: '_blank', style: 'color:var(--accent)' }, '/llms.txt'), '.'),
       h('ul', { class: 'api' }, cmds.map(([l, u]) => h('li', { style: 'display:flex;justify-content:space-between;gap:10px;align-items:center' },
         h('span', {}, h('span', { class: 'faint' }, l + ': '), u),
-        h('button', { class: 'btn ghost sm', onclick: () => { navigator.clipboard.writeText(u); toast('Copiado'); } }, svg(ICON.copy, 14)))))));
+        h('button', { class: 'btn ghost sm', onclick: () => copy(u) }, svg(ICON.copy, 14)))))));
     return;
   }
 
-  // overview
+  // visão geral
   const d = it.deps;
   const left = h('div', {},
-    it.publicApi.length && h('div', { class: 'box' }, h('h4', {}, 'API pública'), h('ul', { class: 'api' }, it.publicApi.map((a) => h('li', {}, a)))),
+    it.publicApi.length > 0 && h('div', { class: 'box' }, h('h4', {}, 'API pública'), h('ul', { class: 'api' }, it.publicApi.map((a) => h('li', {}, a)))),
     docs.length ? h('div', { class: 'box' }, docs.map(md)) : null,
     it.notes && h('div', { class: 'box' }, h('h4', {}, 'Notas'), h('div', { class: 'note' }, it.notes)),
     it.config && h('div', { class: 'box' }, h('h4', {}, 'Configuração'), h('div', { class: 'note' }, it.config)));
   const kvList = (pairs) => h('dl', { class: 'kv' }, pairs.filter(([, v]) => v && (!Array.isArray(v) || v.length)).map(([k, v]) => [h('dt', {}, k), h('dd', {}, Array.isArray(v) ? v.join(', ') : v)]));
-  const featLink = (n) => {
-    const t = state.items.find((x) => x.name === n);
-    return t ? h('a', { href: `#/item/${t.id}`, style: 'color:var(--accent)' }, n) : n;
+  // Link para a feature da dependência (abre a ★ dela; lib quando a dep é lib).
+  const depLink = (n, kind) => {
+    const vs = state.items.filter((x) => x.name === n && x.kind === kind);
+    const t = vs.find((x) => x.recommended) || vs[0];
+    return t ? h('a', { href: `#/item/${t.id}` }, n) : h('span', { class: 'faint', title: 'privada ou fora do catálogo' }, n);
   };
   const right = h('div', {},
-    h('div', { class: 'box' }, h('h4', {}, 'Detalhes'), kvList([
-      ['Projeto', it.project], ['Origem', it.sourcePath], ['Lados', it.sides], ['Arquivos', String(it.files)],
-      ['Linhas', fmtNum(it.lines)], ['Versão', `v${it.version}`], ['Atualizado', fmtDate(it.updatedAt)], ['Downloads', String(it.downloads)],
-    ])),
-    (it.games || []).length && h('div', { class: 'box links' }, h('h4', {}, `Jogos (${it.games.length})`),
-      it.games.map((g) => h('a', { href: `#/game/${g}` }, gameName(g), g === (it.games[0]) ? h('span', { class: 'faint' }, ' · origem') : null))),
-    (d.features.length || d.libs.length || d.packages.length) && h('div', { class: 'box' }, h('h4', {}, 'Depende de'),
+    (d.features.length || d.libs.length || d.packages.length) && h('div', { class: 'box links-inline' }, h('h4', {}, 'Depende de'),
       h('dl', { class: 'kv' },
-        d.features.length && [h('dt', {}, 'Features'), h('dd', {}, d.features.flatMap((n, k) => [k ? ', ' : '', featLink(n)]))],
-        d.libs.length && [h('dt', {}, 'Libs'), h('dd', {}, d.libs.flatMap((n, k) => [k ? ', ' : '', featLink(n)]))],
-        d.packages.length && [h('dt', {}, 'Packages'), h('dd', {}, d.packages.join(', '))]),
-      (d.settings.length || d.assets.length || d.projectJson) && h('div', { style: 'margin-top:10px' }, kvList([['Settings', d.settings], ['Assets', d.assets], ['Project', d.projectJson]]))),
-    it.variants.length && h('div', { class: 'box links' }, h('h4', {}, `Outras variantes (${it.variants.length})`),
-      it.variants.map((v) => h('a', { href: `#/item/${v.id}` }, v.recommended ? '★ ' : '', v.variant, h('span', { class: 'faint' }, ` · q${v.quality} · ${fmtNum(v.lines)}L`)))),
-    it.dependents.length && h('div', { class: 'box links' }, h('h4', {}, `Usado por (${it.dependents.length})`),
-      it.dependents.slice(0, 30).map((v) => h('a', { href: `#/item/${v.id}` }, `${v.name} `, h('span', { class: 'faint' }, v.variant)))),
+        d.features.length > 0 && [h('dt', {}, 'Features'), h('dd', {}, d.features.flatMap((n, k) => [k ? ', ' : '', depLink(n, 'feature')]))],
+        d.libs.length > 0 && [h('dt', {}, 'Libs'), h('dd', {}, d.libs.flatMap((n, k) => [k ? ', ' : '', depLink(n, 'lib')]))],
+        d.packages.length > 0 && [h('dt', {}, 'Packages'), h('dd', {}, d.packages.map((p) => String(p).split(/[\s(]/)[0]).join(', '))]),
+      (d.settings.length || d.assets.length || d.projectJson) && h('div', { style: 'margin-top:10px' }, kvList([['Settings', d.settings], ['Assets', d.assets], ['Project', d.projectJson]])),
+      h('p', { class: 'faint', style: 'margin:10px 0 0;font-size:12px' }, '--deps baixa as features e libs; --wally completa o wally.toml.')),
+    (it.games || []).length > 0 && h('div', { class: 'box links' }, h('h4', {}, `Jogos (${it.games.length})`),
+      it.games.map((g, n) => h('a', { href: `#/game/${g}` }, gameName(g), n === 0 ? h('span', { class: 'faint' }, ' · origem') : null))),
+    h('div', { class: 'box' }, h('h4', {}, 'Detalhes'), kvList([
+      ['Projeto', it.project], ['Origem', it.sourcePath], ['Arquivos', String(it.files)],
+      ['Versão', `v${it.version}`], ['Atualizado', fmtDate(it.updatedAt)], ['Downloads', String(it.downloads)],
+    ])),
+    it.dependents.length > 0 && h('div', { class: 'box links' }, h('h4', {}, `Usado por (${it.dependents.length})`),
+      it.dependents.slice(0, 30).map((v) => h('a', { href: `#/item/${v.id}` }, `${v.name} `, h('span', { class: 'faint' }, variantLabel(v))))),
     isAdmin && h('div', { class: 'box' }, h('button', {
       class: 'btn danger sm', onclick: async () => {
         if (!confirm(`Apagar ${it.name}/${it.variant} e todas as ${it.versions.length} versões? Não dá para desfazer.`)) return;
@@ -453,13 +609,17 @@ async function renderFiles(it, body) {
   const vhead = h('div', { class: 'vhead' });
   const code = h('code', { class: 'hljs' });
   const viewer = h('div', { class: 'viewer' }, vhead, h('pre', {}, code));
+  const dl = (p) => `/api/items/${it.id}/raw?path=${encodeURIComponent(p)}&download=1`;
   let lastDir = null;
   const open = async (f, btn) => {
-    tree.querySelectorAll('button.on').forEach((b) => b.classList.remove('on'));
+    tree.querySelectorAll('.tf.on').forEach((b) => b.classList.remove('on'));
     btn.classList.add('on');
     const txt = await api(`/api/items/${it.id}/raw?path=${encodeURIComponent(f.path)}`);
-    const copyBtn = h('button', { class: 'btn ghost sm', onclick: () => { navigator.clipboard.writeText(txt); toast('Copiado'); } }, svg(ICON.copy, 14), 'Copiar');
-    vhead.replaceChildren(h('span', {}, f.path), h('span', {}, `${txt.split('\n').length} linhas `, copyBtn));
+    setKids(vhead, h('span', { class: 'vpath' }, f.path),
+      h('span', { class: 'vact' }, h('span', { class: 'faint' }, `${txt.split('\n').length} linhas`),
+        h('button', { class: 'btn ghost sm', onclick: () => copy(txt) }, svg(ICON.copy, 14), 'Copiar'),
+        h('a', { class: 'btn ghost sm', href: dl(f.path), download: '' }, svg(ICON.download, 14), 'Baixar'),
+        h('button', { class: 'btn ghost sm', title: 'Comando do CLI para baixar só este arquivo', onclick: () => copy(`modux get ${it.kind === 'feature' ? '' : `${it.kind}:`}${it.name}/${it.variant} ${f.path}`, 'Comando copiado') }, svg(ICON.terminal, 14), 'CLI')));
     code.textContent = txt;
     code.className = 'hljs';
     const lang = /\.(luau|lua)$/.test(f.path) ? 'lua' : /\.json$/.test(f.path) ? 'json' : null;
@@ -468,16 +628,19 @@ async function renderFiles(it, body) {
     }
   };
   let first;
+  tree.append(h('div', { class: 'tree-head' }, h('span', {}, `${files.length} arquivos`), h('a', { href: `/api/items/${it.id}/download`, class: 'faint' }, 'tudo (.zip)')));
   for (const f of files) {
     const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
     if (dir !== lastDir) { if (dir) tree.append(h('div', { class: 'dir' }, dir + '/')); lastDir = dir; }
     const name = f.path.slice(dir ? dir.length + 1 : 0);
-    const b = h('button', { title: f.path, style: dir ? 'padding-left:24px' : '', onclick: () => open(f, b) }, name);
+    const b = h('div', { class: 'tf', style: dir ? 'padding-left:24px' : '' },
+      h('button', { title: f.path, onclick: () => open(f, b) }, name),
+      h('a', { href: dl(f.path), download: '', title: `Baixar ${name}`, 'aria-label': `Baixar ${name}` }, svg(ICON.download, 13)));
     tree.append(b);
     if (!first && /\.luau$/.test(f.path)) first = [f, b];
   }
   body.append(h('div', { class: 'files' }, tree, viewer));
-  const pick = first || (files[0] && [files[0], tree.querySelector('button')]);
+  const pick = first || (files[0] && [files[0], tree.querySelector('.tf')]);
   if (pick) open(...pick);
 }
 

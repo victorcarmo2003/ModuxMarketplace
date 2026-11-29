@@ -1,6 +1,7 @@
 // Jogos de origem: agrupa variantes por projeto (source.project + identicalIn) e guarda as thumbnails no servidor.
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { config } from './config.js';
 
 const FILE = () => path.join(config.dataDir, 'games.json');
@@ -61,10 +62,19 @@ export function setGame(slug, patch) {
   return g[slug];
 }
 
+// Ícones genéricos que o Roblox devolve quando o jogo não tem ícone público (privado/não moderado).
+// Tratados como "sem thumbnail" para cair no placeholder com iniciais.
+const ROBLOX_PLACEHOLDERS = new Set(['88edbd4c22e4a1b7ef17bb94d78ebde1', '26de3a6f3be928df6691f27dc32575c9']);
+const md5 = (buf) => crypto.createHash('md5').update(buf).digest('hex');
+const isPlaceholder = (buf) => ROBLOX_PLACEHOLDERS.has(md5(buf));
+const realThumb = new Map(); // caminho -> bool (cache)
+
 export function thumbPath(slug) {
   const t = loadGames()[slug]?.thumb;
   const p = t && path.join(THUMBS(), t);
-  return p && fs.existsSync(p) ? p : null;
+  if (!p || !fs.existsSync(p)) return null;
+  if (!realThumb.has(p)) realThumb.set(p, !isPlaceholder(fs.readFileSync(p)));
+  return realThumb.get(p) ? p : null;
 }
 
 export function saveThumb(slug, buf, ext = 'png') {
@@ -85,13 +95,28 @@ export async function fetchRobloxIcon(slug, universeId) {
   if (!url || meta.data[0].state !== 'Completed') throw new Error(`sem ícone (${meta?.data?.[0]?.state || 'sem resposta'})`);
   const host = new URL(url).hostname;
   if (!/(^|\.)rbxcdn\.com$/.test(host)) throw new Error(`host inesperado: ${host}`);
-  const img = Buffer.from(await (await fetch(url)).arrayBuffer());
+  let img = Buffer.from(await (await fetch(url)).arrayBuffer());
   if (img.length < 100 || img.length > 5e6) throw new Error('imagem inválida');
   setGame(slug, { universeId: id });
+  if (isPlaceholder(img)) {
+    // Sem ícone público: tenta a primeira captura 16:9 do jogo.
+    const shots = await (await fetch(`https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds=${id}&countPerUniverse=1&defaults=false&size=768x432&format=Png`)).json().catch(() => null);
+    const shot = shots?.data?.[0]?.thumbnails?.[0];
+    if (shot?.state === 'Completed' && /(^|\.)rbxcdn\.com$/.test(new URL(shot.imageUrl).hostname)) {
+      img = Buffer.from(await (await fetch(shot.imageUrl)).arrayBuffer());
+    }
+    if (isPlaceholder(img) || img.length < 100) throw new Error('o jogo não tem ícone público (Roblox devolveu o padrão); envie uma imagem');
+  }
   return saveThumb(slug, img, 'png');
 }
 
+// Placeholder com as iniciais sobre um gradiente com matiz próprio de cada jogo (estável pelo nome).
 export const PLACEHOLDER_SVG = (name) => {
-  const initials = String(name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase().replace(/[^A-Z0-9]/g, '');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="64" fill="#181b20"/><text x="256" y="300" font-family="system-ui,sans-serif" font-size="180" font-weight="700" fill="#5c636d" text-anchor="middle">${initials || '?'}</text></svg>`;
+  const n = String(name || '?');
+  const words = n.replace(/([a-z])([A-Z])/g, '$1 $2').split(/[\s_-]+/).filter(Boolean);
+  const initials = (words.length > 1 ? words[0][0] + words[1][0] : n.slice(0, 2)).toUpperCase().replace(/[^A-Z0-9]/g, '') || '?';
+  let hash = 0;
+  for (const ch of n) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+  const hue = hash % 360;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue} 45% 26%)"/><stop offset="1" stop-color="hsl(${(hue + 40) % 360} 50% 14%)"/></linearGradient></defs><rect width="512" height="512" rx="96" fill="url(#g)"/><text x="256" y="312" font-family="system-ui,Segoe UI,sans-serif" font-size="200" font-weight="700" fill="hsl(${hue} 70% 82%)" text-anchor="middle">${initials}</text></svg>`;
 };

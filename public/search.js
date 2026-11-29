@@ -6,6 +6,16 @@ const FIELDS = [
   ['summary', 2], ['api', 1], ['modules', 1], ['deps', 1], ['notes', 0.5],
 ];
 
+const LOOSE = new Set(['name', 'variant', 'tags']);
+const wordStart = (v, t) => {
+  let i = v.indexOf(t);
+  while (i !== -1) {
+    if (i === 0 || !/[a-z0-9]/.test(v[i - 1])) return true;
+    i = v.indexOf(t, i + 1);
+  }
+  return false;
+};
+
 const index = new WeakMap();
 function docOf(item) {
   let d = index.get(item);
@@ -27,8 +37,10 @@ export function filterItems(items, f = {}) {
   const kinds = list(f.kind); const cats = list(f.cat); const reuse = list(f.reuse);
   const tags = list(f.tag); const projects = list(f.project); const sides = list(f.side);
   const games = list(f.game);
+  const tiers = list(f.tier); // recommended | alternative | reference
   const minQ = Number(f.minq) || 0;
   return items.filter((i) => (!kinds.length || kinds.includes(i.kind))
+    && (!tiers.length || tiers.includes(i.tier))
     && (!games.length || games.some((g) => (i.games || []).includes(g)))
     && (!cats.length || cats.includes(norm(i.category)))
     && (!reuse.length || reuse.includes(norm(i.reusability)))
@@ -53,7 +65,9 @@ export function search(items, q) {
         if (!v) continue;
         if (v === t) best = Math.max(best, w * 3);
         else if (v.startsWith(t)) best = Math.max(best, w * 2);
-        else if (v.includes(t)) best = Math.max(best, w);
+        // Nome/variante/tags casam em qualquer posição; texto longo só no começo de palavra
+        // (senão "net" casaria "internet", "cabinet"…).
+        else if (LOOSE.has(f) ? v.includes(t) : wordStart(v, t)) best = Math.max(best, w);
       }
       if (!best) { ok = false; break; }
       score += best;

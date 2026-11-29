@@ -124,6 +124,7 @@ app.get('/api/items/:id/raw', requireRead, (req, res) => {
   const v = item && versionParam(req, item);
   const p = v && safeFile(item.id, v, req.query.path);
   if (!p) return res.status(404).json({ error: 'not found' });
+  if (req.query.download === '1') return res.download(p, path.basename(p));
   if (fs.statSync(p).size > 2e6) return res.status(413).json({ error: 'arquivo grande demais para visualizar' });
   res.type('text/plain; charset=utf-8').sendFile(p);
 });
@@ -248,7 +249,7 @@ app.post('/api/games/:slug/thumb', requireWrite, imgUpload.single('image'), (req
 // Resolve uma ref (id, Nome/variante, lib:Nome/variante) para o item completo + versões. Usado pelo CLI.
 app.get('/api/ref/*ref', requireRead, (req, res) => {
   const { item, candidates } = resolveRef([req.params.ref].flat().join('/'), req);
-  if (!item) return res.status(candidates?.length ? 300 : 404).json({ error: candidates?.length ? 'ambiguous' : 'not found', candidates: (candidates || []).map((i) => ({ id: i.id, kind: i.kind, ref: `${i.name}/${i.variant}` })) });
+  if (!item) return res.status(candidates?.length ? 300 : 404).json({ error: candidates?.length ? 'ambiguous' : 'not found', candidates: (candidates || []).map((i) => ({ id: i.id, kind: i.kind, ref: `${i.name}/${i.variant}`, recommended: Boolean(i.recommended) })) });
   res.json({ ...item, versions: versionsOf(item.id) });
 });
 

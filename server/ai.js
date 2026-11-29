@@ -14,9 +14,9 @@ const reuseCode = { generic: 'G', adaptable: 'A', 'game-specific': 'S' };
 
 // Linha compacta: id kind Nome/variante cat reuse qN NL | resumo
 function line(i, full) {
-  return `${i.id} ${({ lib: 'L', framework: 'M' })[i.kind] || 'F'} ${i.name}/${i.variant}${i.recommended ? '*' : ''} ${i.category} ${reuseCode[i.reusability] || '?'} q${i.quality || 0} ${i.lines}L | ${cut(i.summary, full ? 0 : 110)}`;
+  return `${i.id} ${({ lib: 'L', framework: 'M' })[i.kind] || 'F'} ${i.name}/${i.variant}${i.recommended ? '*' : i.tier === 'reference' ? '~' : ''} ${i.category} ${reuseCode[i.reusability] || '?'} q${i.quality || 0} ${i.lines}L | ${cut(i.summary, full ? 0 : 110)}`;
 }
-const HEADER = '# id kind(F=feature,L=lib,M=framework) Name/variant(*=recommended) category reuse(G=generic,A=adaptable,S=game-specific) quality lines | summary';
+const HEADER = '# id kind(F=feature,L=lib,M=framework) Name/variant(*=recommended,~=game reference) category reuse(G=generic,A=adaptable,S=game-specific) quality lines | summary';
 
 function sendList(req, res, items, defLimit = 25) {
   const limit = Math.min(Number(req.query.limit) || defLimit, 1000);
@@ -63,6 +63,16 @@ function withItem(handler) {
     const { item, candidates } = resolveRef(ref, req);
     if (!item) {
       if (candidates?.length) {
+        // Mesmo nome em tipos diferentes (ex.: feature Net e lib Net): uma linha por tipo, com a ★ de cada.
+        const kinds = [...new Set(candidates.map((i) => i.kind))];
+        if (kinds.length > 1) {
+          const rows = kinds.map((k) => {
+            const vs = candidates.filter((i) => i.kind === k);
+            const rec = vs.find((i) => i.recommended) || vs[0];
+            return `${k}:${rec.name}  (★ ${rec.variant}, ${vs.length} variante${vs.length > 1 ? 's' : ''}) -> ${k}:${rec.name}`;
+          });
+          return res.status(300).type('text/plain').send(`# "${candidates[0].name}" existe como ${kinds.join(' e ')}. Escolha o tipo:\n${rows.join('\n')}\n`);
+        }
         return res.status(300).type('text/plain').send(`# ambiguous, pick one:\n${candidates.map((i) => line(i)).join('\n')}\n`);
       }
       return res.status(404).type('text/plain').send('404 not found\n');
