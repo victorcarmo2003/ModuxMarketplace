@@ -151,7 +151,10 @@ ai.get('/pick', requireRead, (req, res) => {
   const name = String(req.query.name || '').toLowerCase();
   const games = String(req.query.games || '').split(',').map((g) => g.trim()).filter(Boolean);
   const cands = allItems(req).filter((i) => i.kind === kind && i.name.toLowerCase() === name);
-  if (!cands.length) return res.status(404).json({ error: `${kind}:${req.query.name} não existe` });
+  if (!cands.length) {
+    const hidden = allItems().some((i) => i.kind === kind && i.name.toLowerCase() === name);
+    return res.status(404).json({ error: hidden ? `${kind}:${req.query.name} é privada (precisa de API key)` : `${kind}:${req.query.name} não existe` });
+  }
   const pick = (item, why) => res.json({ ref: `${item.kind}:${item.name}/${item.variant}`, why });
   for (const g of games) {
     const origin = cands.find((i) => i.games?.[0] === g);

@@ -175,6 +175,7 @@ async function install(ref, flags, root, lock, seen = new Set()) {
         console.log(c.dim(`  dep ${k}:${d} -> ${ref.split(':')[1]} (${why})`));
         await install(ref, { ...flags, v: undefined, _games: games }, root, lock, seen);
       } catch (e) {
+        seen.add(`${k}:${d}`); // avisa uma vez só por dependência
         console.log(c.yellow(`  dep ${k}:${d}`) + c.dim(` não instalada: ${e.message}. Escolha com: modux add ${k}:${d}/<variante>`));
       }
     }
