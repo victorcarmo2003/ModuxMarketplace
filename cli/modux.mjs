@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const CONFIG = path.join(os.homedir(), '.modux.json');
 const LOCK = 'modux.lock.json';
 const DOC_FILES = new Set(['feature.json', 'lib.json', 'README.md', 'LIBRARY.md']);
@@ -488,6 +488,7 @@ async function tuiLoad() {
     S.items = items; S.games = games;
     S.who = me ? (me.type === 'guest' ? 'convidado' : me.name) + (me.scope === 'write' ? ' · escrita' : '') : '';
     S.loading = false; tuiFilter();
+    updateAvailable().then((v) => { if (v) { S.update = v; draw(); } }).catch(() => {});
   } catch (e) {
     S.loading = false;
     S.login = { fields: [loadConfig().url || 'https://moduxmarketplace.vercel.app', ''], focus: 1, err: e.message };
@@ -607,7 +608,7 @@ function frame() {
   let host = '';
   try { host = new URL(cfg.url).host; } catch {}
   const brand = `${A.bg(K.bar)} ${paint(K.accent, bold('◆ modux'))}${paint(K.muted, '  library')}`;
-  const info = paint(K.faint, `${host}${S.who ? `  ·  ${S.who}` : ''}  ·  ${path.basename(S.root || '')} `);
+  const info = (S.update ? paint(K.warn, `↑ ${S.update} (modux upgrade)  `) : '') + paint(K.faint, `${host}${S.who ? `  ·  ${S.who}` : ''}  ·  ${path.basename(S.root || '')} `);
   rows.push(A.bg(K.bar) + fit(brand, W - visLen(info)) + info + A.reset);
   // Abas
   const counts = [S.results.length, S.games.length, installed().length];
@@ -965,6 +966,46 @@ async function runTui() {
   else await tuiLoad();
 }
 
+// ---------- atualização do próprio CLI ----------
+const DEFAULT_URL = 'https://moduxmarketplace.vercel.app';
+const UPDATE_FILE = path.join(os.homedir(), '.modux-update.json');
+const newer = (a, b) => { // a > b ?
+  const pa = String(a).split('.').map(Number); const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
+  return false;
+};
+async function latestVersion(timeout = 2500) {
+  const url = (loadConfig().url || DEFAULT_URL).replace(/\/$/, '');
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), timeout);
+  try { return (await (await fetch(`${url}/cli/version`, { signal: ctl.signal })).json()).version || null; } catch { return null; } finally { clearTimeout(t); }
+}
+// Checa no máximo uma vez por dia; devolve a versão nova (ou null).
+async function updateAvailable() {
+  let st = {};
+  try { st = JSON.parse(fs.readFileSync(UPDATE_FILE, 'utf8')); } catch {}
+  if (Date.now() - (st.checkedAt || 0) > 86400e3) {
+    const v = await latestVersion();
+    if (v) { st = { checkedAt: Date.now(), latest: v }; try { fs.writeFileSync(UPDATE_FILE, JSON.stringify(st)); } catch {} }
+  }
+  return st.latest && newer(st.latest, VERSION) ? st.latest : null;
+}
+async function upgrade(flags) {
+  const url = (loadConfig().url || DEFAULT_URL).replace(/\/$/, '');
+  const latest = await latestVersion(8000);
+  if (latest && !newer(latest, VERSION) && !flags.force) { console.log(`${c.green('ok')} já está na versão mais nova (${VERSION})`); return; }
+  console.log(`atualizando ${VERSION} -> ${latest || '?'} …`);
+  const { spawnSync } = await import('node:child_process');
+  const tgz = `${url}/cli/modux-cli.tgz`;
+  if (!/^https?:\/\/[^\s"'`$&|<>^%]+$/.test(tgz)) die(`URL do servidor inválida: ${tgz}`);
+  // No Windows o npm é um .cmd e precisa de shell: passa uma linha única com a URL entre aspas (já validada).
+  const r = process.platform === 'win32'
+    ? spawnSync(`npm i -g "${tgz}"`, { stdio: 'inherit', shell: true })
+    : spawnSync('npm', ['i', '-g', tgz], { stdio: 'inherit' });
+  if (r.status !== 0) die(`npm falhou. Rode à mão: npm i -g ${tgz}`);
+  try { fs.writeFileSync(UPDATE_FILE, JSON.stringify({ checkedAt: Date.now(), latest: latest || VERSION })); } catch {}
+  console.log(`${c.green('ok')} modux atualizado${latest ? ` para ${latest}` : ''}`);
+}
+
 const HELP = `${c.bold('modux')} ${VERSION} — Modux Library CLI
 
   modux                            abre a interface interativa (busca, jogos, instalar, atualizar)
@@ -999,6 +1040,7 @@ const HELP = `${c.bold('modux')} ${VERSION} — Modux Library CLI
   modux delete <ref> [-y]          apaga a variante e todas as versões no servidor
   modux versions <ref>             lista versões (baixe uma com: modux add <ref> -v N)
   modux whoami                     mostra a key em uso e o escopo
+  modux upgrade                    atualiza o próprio CLI para a versão do servidor
 
   <ref> = id | Nome/variante | lib:Nome/variante | Nome (se só houver uma variante)
   Ex.: modux add Camera/forge-a-sword --deps
@@ -1135,10 +1177,18 @@ baixar só alguns: modux get ${item.name}/${item.variant} <arquivo> [<arquivo>..
       console.log(`${w.name} (${w.type}) escopo: ${w.scope === 'write' ? c.green('escrita') : 'leitura'} -> ${loadConfig().url}`);
       break;
     }
+    case 'upgrade': case 'self-update': await upgrade(flags); break;
     case '--version': case '-V': console.log(VERSION); break;
     case undefined: case 'ui': await runTui(); break;
     default: console.log(HELP);
   }
 }
 
-main().catch((e) => die(e.message));
+main()
+  .then(async () => {
+    const cmd = process.argv[2];
+    if (!process.stdout.isTTY || !cmd || ['ui', 'upgrade', 'self-update', '--version', '-V'].includes(cmd)) return;
+    const v = await updateAvailable();
+    if (v) console.log(c.dim(`\nnova versão do modux: ${v} (você tem ${VERSION}). Atualize com: modux upgrade`));
+  })
+  .catch((e) => die(e.message));

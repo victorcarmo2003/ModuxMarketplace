@@ -51,6 +51,8 @@ modux login <site> --guest XXXX-XXXX      # convidado (7 dias)
 modux login <site> <api-key>              # com key
 ```
 
+**Atualizar o CLI:** `modux upgrade` (instala a versão que o servidor distribui). O `npm update -g` não funciona porque o pacote vem de um link, não do registro do npm. O CLI avisa, no máximo uma vez por dia, quando há versão nova; a interface mostra no topo.
+
 **Buscar e baixar**
 
 | Comando | O que faz |

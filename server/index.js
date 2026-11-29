@@ -16,7 +16,7 @@ import {
   detectVariants, importVariant, extractZip, deleteItem, updateItem, resolveRef,
 } from './library.js';
 import { ai, llmsTxt } from './ai.js';
-import { cliTarball, cliScriptPath } from './clipack.js';
+import { cliTarball, cliScriptPath, cliVersion } from './clipack.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -58,7 +58,9 @@ app.get('/robots.txt', (req, res) => res.type('text/plain').send(
   `User-agent: *\nAllow: /llms.txt\nAllow: /docs.md\nAllow: /robots.txt\nDisallow: /\n\n# Guia para IAs: ${origin(req)}/llms.txt\n`,
 ));
 // CLI: público (não contém segredo; a key fica só na máquina de quem usa).
-app.get('/cli/modux-cli.tgz', (_req, res) => res.type('application/gzip').send(cliTarball()));
+app.get('/cli/modux-cli.tgz', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.type('application/gzip').send(cliTarball()); });
+// Versão publicada do CLI (o `modux` compara para avisar e para o `modux upgrade`).
+app.get('/cli/version', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.json({ version: cliVersion() }); });
 app.get('/cli/modux.mjs', (_req, res) => {
   res.set('Content-Disposition', 'attachment; filename="modux.mjs"');
   res.type('text/javascript').sendFile(cliScriptPath);

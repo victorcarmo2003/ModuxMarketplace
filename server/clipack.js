@@ -40,3 +40,4 @@ export function cliTarball() {
 }
 
 export const cliScriptPath = path.join(CLI_DIR, 'modux.mjs');
+export const cliVersion = () => JSON.parse(fs.readFileSync(path.join(CLI_DIR, 'package.json'), 'utf8')).version;
