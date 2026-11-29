@@ -34,7 +34,12 @@ app.use(express.json({ limit: '1mb' }));
 app.use(identify);
 app.use(csrf);
 
-const origin = (req) => `${req.protocol}://${req.get('host')}`;
+// Atrás da Vercel (rewrite) o Host vira o IP da VM; usa o host público quando vier encaminhado. Só para exibir URLs.
+const origin = (req) => {
+  const fwdHost = String(req.get('x-forwarded-host') || '').split(',')[0].trim();
+  const fwdProto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
+  return fwdHost && /^[a-z0-9.-]+(:\d+)?$/i.test(fwdHost) ? `${fwdProto === 'http' ? 'http' : 'https'}://${fwdHost}` : `${req.protocol}://${req.get('host')}`;
+};
 
 // ---------- Público ----------
 app.get('/llms.txt', (req, res) => res.type('text/plain').send(llmsTxt(origin(req))));
@@ -55,8 +60,9 @@ app.post('/api/login', loginLimiter, (req, res) => {
 });
 app.post('/api/logout', (req, res) => { logout(req, res); res.json({ ok: true }); });
 app.get('/api/me', (req, res) => {
-  if (!req.user) return res.status(401).json({ error: 'login required' });
-  res.json(req.user);
+  if (req.user) return res.json(req.user);
+  if (config.publicRead) return res.json({ username: null, role: 'guest' });
+  res.status(401).json({ error: 'login required' });
 });
 
 // ---------- Catálogo ----------
@@ -175,7 +181,9 @@ app.get('/api/ref/*ref', requireRead, (req, res) => {
 });
 
 app.get('/api/whoami', requireRead, (req, res) => {
-  res.json(req.user ? { type: 'user', name: req.user.username, scope: 'write' } : { type: 'key', name: req.apiKey.name, scope: req.apiKey.scope });
+  if (req.user) return res.json({ type: 'user', name: req.user.username, scope: 'write' });
+  if (req.apiKey) return res.json({ type: 'key', name: req.apiKey.name, scope: req.apiKey.scope });
+  res.json({ type: 'guest', name: 'convidado', scope: 'read' });
 });
 
 // ---------- API keys (só pela sessão do site) ----------

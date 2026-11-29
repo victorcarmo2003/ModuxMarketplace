@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const CONFIG = path.join(os.homedir(), '.modux.json');
 const LOCK = 'modux.lock.json';
 const DOC_FILES = new Set(['feature.json', 'lib.json', 'README.md', 'LIBRARY.md']);
@@ -44,14 +44,20 @@ function loadConfig() {
   return { url: process.env.MODUX_URL || cfg.url, key: process.env.MODUX_KEY || cfg.key };
 }
 
+// Sem key = convidado (só leitura, se o servidor permitir).
+const authHeader = (key) => (key ? { authorization: `Bearer ${key}` } : {});
+const noAuthMsg = (key) => (key
+  ? 'API key inválida. Gere outra no site (API para IA) e rode modux login.'
+  : 'esta ação precisa de API key (push/edit/delete pedem key de escrita): modux login <url> <api-key>');
+
 async function call(p, { json = false } = {}) {
   const { url, key } = loadConfig();
-  if (!url || !key) die('rode primeiro: modux login <url> <api-key>');
-  const res = await fetch(url.replace(/\/$/, '') + p, { headers: { authorization: `Bearer ${key}` } });
+  if (!url) die('rode primeiro: modux login <url> [api-key]');
+  const res = await fetch(url.replace(/\/$/, '') + p, { headers: authHeader(key) });
   const body = json && res.ok ? await res.json() : await res.text();
   if (res.status === 300) throw new Error(`ref ambígua:
 ${body}use o id, feature:Nome/variante ou lib:Nome/variante`);
-  if (res.status === 401) die('API key inválida. Gere outra no site (API para IA) e rode modux login.');
+  if (res.status === 401) die(noAuthMsg(key));
   if (!res.ok) throw new Error(typeof body === "string" && body.trim() ? body.trim() : String(res.status));
   return body;
 }
@@ -59,16 +65,16 @@ ${body}use o id, feature:Nome/variante ou lib:Nome/variante`);
 // Requisições JSON/multipart para a API do site.
 async function send(method, p, body) {
   const { url, key } = loadConfig();
-  if (!url || !key) die('rode primeiro: modux login <url> <api-key>');
+  if (!url) die('rode primeiro: modux login <url> [api-key]');
   const isForm = body instanceof FormData;
   const res = await fetch(url.replace(/\/$/, '') + p, {
     method,
-    headers: { authorization: `Bearer ${key}`, ...(body && !isForm ? { 'content-type': 'application/json' } : {}) },
+    headers: { ...authHeader(key), ...(body && !isForm ? { 'content-type': 'application/json' } : {}) },
     body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 300) throw new Error(`ref ambígua: ${data.candidates.map((x) => `${x.kind}:${x.ref} (#${x.id})`).join(', ')}`);
-  if (res.status === 401) die('API key inválida. Gere outra no site (API para IA) e rode modux login.');
+  if (res.status === 401) die(noAuthMsg(key));
   if (!res.ok) throw new Error(data.error || String(res.status));
   return data;
 }
@@ -257,7 +263,7 @@ function pruneEmpty(dir) {
 
 const HELP = `${c.bold('modux')} ${VERSION} — Modux Library CLI
 
-  modux login <url> <api-key>      salva servidor e key em ~/.modux.json
+  modux login <url> [api-key]      salva servidor (e key) em ~/.modux.json; sem key = convidado
   modux search <termos> [--kind feature|lib] [--cat camera] [--minq 3] [--limit 20]
   modux info <ref>                 metadata, deps, API e arquivos
   modux add <ref...> [opções]      baixa para src/<Nome> (libs em src/Libs)
@@ -292,10 +298,10 @@ async function main() {
   switch (cmd) {
     case 'login': {
       const [url, key] = args;
-      if (!url || !key) die('uso: modux login <url> <api-key>');
-      fs.writeFileSync(CONFIG, JSON.stringify({ url: url.replace(/\/$/, ''), key }, null, 2), { mode: 0o600 });
+      if (!url) die('uso: modux login <url> [api-key]');
+      fs.writeFileSync(CONFIG, JSON.stringify({ url: url.replace(/\/$/, ''), ...(key ? { key } : {}) }, null, 2), { mode: 0o600 });
       await call('/ai/facets');
-      console.log(c.green('ok ') + `conectado em ${url}`);
+      console.log(c.green('ok ') + `conectado em ${url}` + (key ? '' : c.dim(' como convidado (só leitura; push/edit pedem key de escrita)')));
       break;
     }
     case 'search': case 's': {

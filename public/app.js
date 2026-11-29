@@ -41,6 +41,9 @@ async function api(path, opts = {}) {
     headers: { 'x-mx': '1', ...(opts.body && !(opts.body instanceof FormData) ? { 'content-type': 'application/json' } : {}), ...opts.headers },
     body: opts.body && !(opts.body instanceof FormData) ? JSON.stringify(opts.body) : opts.body,
   });
+  if ((res.status === 401 || res.status === 403) && path !== '/api/login' && state.me?.role === 'guest') {
+    location.hash = '#/login'; throw new Error('Entre como admin para isso');
+  }
   if (res.status === 401 && path !== '/api/login') { state.me = null; render(); throw new Error('login required'); }
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('json') ? await res.json() : await res.text();
@@ -90,9 +93,11 @@ async function boot() {
 }
 async function loadItems() { state.items = await api('/api/items'); }
 
+const isGuest = () => state.me?.role === 'guest';
+
 function render() {
-  if (!state.me) return renderLogin();
   const r = route();
+  if (!state.me || r.page === 'login') return renderLogin();
   $app.replaceChildren(topbar(r));
   if (r.page === 'item') renderItem(r.id, r.tab || 'overview');
   else if (r.page === 'keys') renderKeys();
@@ -110,7 +115,7 @@ function renderLogin() {
       e.preventDefault(); btn.disabled = true; err.textContent = '';
       try {
         state.me = await api('/api/login', { method: 'POST', body: { username: user.value, password: pass.value } });
-        await loadItems(); render();
+        await loadItems(); location.hash = '#/'; render();
       } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
     },
   },
@@ -118,7 +123,8 @@ function renderLogin() {
   h('h1', {}, 'Entrar'),
   h('label', { class: 'field' }, 'Usuário', user),
   h('label', { class: 'field' }, 'Senha', pass),
-  err, btn);
+  err, btn,
+  isGuest() && h('a', { href: '#/', class: 'muted', style: 'text-align:center;font-size:13px' }, 'Continuar como convidado'));
   $app.replaceChildren(h('div', { class: 'login' }, form));
 }
 
@@ -137,8 +143,10 @@ function topbar(r) {
     h('button', { class: 'btn', onclick: () => openCli(), title: 'Baixar o CLI' }, svg(ICON.terminal), h('span', { class: 'hide-sm' }, 'CLI')),
     state.me.role === 'admin' && h('button', { class: 'btn primary', onclick: () => openUpload() }, svg(ICON.upload), h('span', { class: 'hide-sm' }, 'Enviar')),
     h('a', { class: 'btn ghost hide-sm', href: '#/keys', title: 'API para IA' }, svg(ICON.key)),
-    h('span', { class: 'user' }, state.me.username),
-    h('button', { class: 'btn ghost sm', onclick: async () => { await api('/api/logout', { method: 'POST' }); state.me = null; render(); } }, 'Sair'),
+    isGuest()
+      ? h('a', { class: 'btn ghost sm', href: '#/login' }, 'Entrar')
+      : [h('span', { class: 'user' }, state.me.username),
+        h('button', { class: 'btn ghost sm', onclick: async () => { await api('/api/logout', { method: 'POST' }); await boot(); } }, 'Sair')],
   );
 }
 document.addEventListener('keydown', (e) => {
@@ -395,7 +403,7 @@ function openCli() {
     h('h2', {}, 'Modux CLI'),
     h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Baixa features direto para a pasta src do projeto (src/<Nome>, libs em src/Libs) e registra tudo em modux.lock.json. Precisa de Node 18+.'),
     line('1. Instalar', `npm i -g ${o}/cli/modux-cli.tgz`),
-    line('2. Conectar (gere a key em API para IA)', `modux login ${o} <api-key>`),
+    line('2. Conectar (key só é necessária para push/edit)', `modux login ${o}`),
     line('3. Usar na raiz do projeto', 'modux add Camera/forge-a-sword --deps'),
     h('pre', { class: 'cmdhelp' }, h('code', {}, [
       'modux search <termos>       buscar',

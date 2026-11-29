@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "",
+  "installCommand": "",
+  "outputDirectory": "deploy/vercel-empty",
+  "rewrites": [
+    { "source": "/", "destination": "http://147.15.47.157:8080/" },
+    { "source": "/:path*", "destination": "http://147.15.47.157:8080/:path*" }
+  ]
+}

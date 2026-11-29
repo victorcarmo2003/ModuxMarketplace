@@ -12,6 +12,8 @@ export const config = {
   cookieSecure: process.env.COOKIE_SECURE === '1',
   trustProxy: process.env.TRUST_PROXY === '1',
   sessionDays: 30,
+  // Convidados (sem login/key) podem navegar, buscar e baixar. Envio/edição continuam restritos. PUBLIC_READ=0 desliga.
+  publicRead: process.env.PUBLIC_READ !== '0',
   maxUploadMB: Number(process.env.MAX_UPLOAD_MB || 300),
 };
 

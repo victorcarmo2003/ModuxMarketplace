@@ -75,8 +75,9 @@ export function identify(req, _res, next) {
   next();
 }
 
+// Leitura: liberada para convidados quando PUBLIC_READ estiver ligado (padrão).
 export function requireRead(req, res, next) {
-  if (req.user || req.apiKey) return next();
+  if (req.user || req.apiKey || config.publicRead) return next();
   res.status(401).type('text/plain').send('401 unauthorized. Send header: Authorization: Bearer <api key>\n');
 }
 
