@@ -6,7 +6,7 @@ import cookieParser from 'cookie-parser';
 import multer from 'multer';
 import { config, tmpDir } from './config.js';
 import { checkPassword, issueToken, currentPassword, GUEST_COOKIE } from './guest.js';
-import { gameList, thumbPath, setGame, saveThumb, fetchRobloxIcon, PLACEHOLDER_SVG } from './games.js';
+import { gameList, thumbPath, setGame, saveThumb, fetchRobloxIcon, resolveUniverseId, PLACEHOLDER_SVG } from './games.js';
 import { db } from './db.js';
 import {
   identify, requireRead, requireAdmin, requireWrite, actorName, csrf, login, logout, setSessionCookie, loginLimiter, createApiKey,
@@ -217,20 +217,26 @@ app.get('/api/games/:slug/thumb', requireRead, (req, res) => {
   res.type('image/svg+xml').send(PLACEHOLDER_SVG(g?.name || req.params.slug));
 });
 
-// Admin: nome e universeId do jogo; com universeId baixa o ícone do Roblox na hora.
+// Admin: nome do jogo e o jogo no Roblox. `game` aceita o link (roblox.com/games/<id>/…),
+// o número do link ou o universeId; o servidor descobre o universeId e baixa o ícone na hora.
 app.patch('/api/games/:slug', requireWrite, async (req, res) => {
   const slug = req.params.slug;
   if (!gameSlugOk(slug)) return res.status(400).json({ error: 'slug inválido' });
-  const { name, universeId } = req.body || {};
+  const { name } = req.body || {};
+  const game = req.body?.game ?? req.body?.universeId;
   const patch = {};
   if (name) patch.name = String(name).slice(0, 80);
-  if (universeId !== undefined) patch.universeId = String(universeId).replace(/\D/g, '') || null;
+  if (game !== undefined && String(game).trim() === '') patch.universeId = null;
   setGame(slug, patch);
-  let thumbError = null;
-  if (patch.universeId) {
-    try { await fetchRobloxIcon(slug, patch.universeId); } catch (e) { thumbError = e.message; }
+  let thumbError = null; let universeId = null;
+  if (game !== undefined && String(game).trim()) {
+    try {
+      universeId = await resolveUniverseId(game);
+      setGame(slug, { universeId });
+      await fetchRobloxIcon(slug, universeId);
+    } catch (e) { thumbError = e.message; }
   }
-  res.json({ ok: true, thumbError });
+  res.json({ ok: true, universeId, thumbError });
 });
 
 // Admin: upload manual da thumbnail (png/jpg/webp, até 5 MB).

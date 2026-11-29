@@ -124,7 +124,7 @@ Texto plano, uma linha por item, para gastar o mínimo de tokens. Guia público 
 - **Privado**: some para convidados em todas as rotas (site, API, download, CLI). Use para código com IDs reais ou licença pendente. No servidor, `node scripts/scan-sensitive.js --apply` marca automaticamente o que tiver IDs de grupo, universe, produtos, passes e admins.
 - **API keys** ("API para IA"): gere keys de leitura ou de escrita (marque "Escrita"). A key aparece uma vez só. Revogue quando quiser. Keys só são criadas pelo site, nunca pelo CLI.
 - **Senha de convidado**: aparece em "API para IA", com botão de copiar. Troca sozinha toda segunda; ninguém precisa mudar nada à mão.
-- **Jogos e thumbnails**: na página do jogo, "Thumbnail / universeId". Com o universeId, o servidor baixa o ícone do Roblox e guarda localmente. Também dá para enviar uma imagem (png/jpg/webp até 5 MB).
+- **Jogos e thumbnails**: na página do jogo, "Thumbnail / jogo no Roblox". Cole o link do jogo (`roblox.com/games/<número>/…`) ou só o número: o servidor descobre o universe, baixa o ícone e guarda localmente. Também dá para enviar uma imagem (png/jpg/webp até 5 MB).
 - **Servidor**: `npm run user -- add|passwd|del <nome>` (admins), `npm run apikey -- add <nome> [--write]`, `node scripts/reimport.js <ModuxLibrary> --confirm` (recria o catálogo do zero; usuários, keys e jogos ficam), deploy com `deploy/deploy-user.sh`.
 
 ## FAQ e problemas comuns {#faq}

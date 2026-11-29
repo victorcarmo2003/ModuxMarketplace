@@ -412,17 +412,18 @@ function gameHeader(g) {
       h('h1', {}, g.name),
       h('p', { class: 'muted', style: 'margin:4px 0 0' }, `${g.features} features vieram deste jogo (${g.origin} originais; o resto é idêntico em outros projetos).`),
       isAdmin && h('div', { class: 'game-admin' },
-        h('button', { class: 'btn sm', onclick: () => openGameEdit(g) }, 'Thumbnail / universeId'))));
+        h('button', { class: 'btn sm', onclick: () => openGameEdit(g) }, 'Thumbnail / jogo no Roblox'))));
 }
 
 function openGameEdit(g) {
-  const uni = h('input', { class: 'input', placeholder: 'ex.: 10773568936', value: g.universeId || '', inputmode: 'numeric' });
+  const uni = h('input', { class: 'input', placeholder: 'https://www.roblox.com/games/98401155489357/Nome', value: '' });
   const name = h('input', { class: 'input', value: g.name });
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp' });
   const msg = h('div', { class: 'muted', style: 'font-size:13px' });
   modal(h('h2', {}, `Jogo: ${g.name}`),
     h('label', { class: 'field' }, 'Nome', name),
-    h('label', { class: 'field' }, 'Universe ID (baixa o ícone do Roblox)', uni),
+    h('label', { class: 'field' }, 'Link do jogo no Roblox (ou o número que aparece nele)', uni,
+      h('span', { class: 'faint', style: 'font-size:12px' }, g.universeId ? `Atual: universe ${g.universeId}. Deixe vazio para manter.` : 'Abra o jogo no Roblox e copie a URL da barra do navegador.')),
     h('label', { class: 'field' }, 'Ou envie uma imagem (png/jpg/webp, até 5 MB)', file),
     msg,
     h('div', { class: 'btns' },
@@ -431,7 +432,7 @@ function openGameEdit(g) {
         class: 'btn primary', onclick: async () => {
           msg.textContent = 'Salvando…';
           try {
-            const r = await api(`/api/games/${g.slug}`, { method: 'PATCH', body: { name: name.value, universeId: uni.value } });
+            const r = await api(`/api/games/${g.slug}`, { method: 'PATCH', body: { name: name.value, ...(uni.value.trim() ? { game: uni.value.trim() } : {}) } });
             if (file.files[0]) { const fd = new FormData(); fd.append('image', file.files[0]); await api(`/api/games/${g.slug}/thumb`, { method: 'POST', body: fd }); }
             if (r.thumbError && !file.files[0]) { msg.textContent = 'Salvo, mas o ícone falhou: ' + r.thumbError; return; }
             document.querySelector('.modal-bg')?.remove();

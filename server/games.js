@@ -85,6 +85,28 @@ export function saveThumb(slug, buf, ext = 'png') {
   return file;
 }
 
+// Aceita o que o admin tiver em mãos: link do jogo (roblox.com/games/<placeId>/Nome),
+// o número do link (placeId) ou o universeId. Devolve o universeId.
+export async function resolveUniverseId(input) {
+  const raw = String(input || '').trim();
+  // "u:123" força o número como universeId (um número solto é tratado como o id do link, o placeId).
+  const forced = raw.match(/^u(?:niverse)?\s*:\s*(\d+)$/i);
+  if (forced) return forced[1];
+  const fromUrl = raw.match(/roblox\.com\/(?:[a-z-]+\/)?games\/(\d+)/i);
+  const id = fromUrl ? fromUrl[1] : raw.replace(/\D/g, '');
+  if (!id) throw new Error('cole o link do jogo (roblox.com/games/…) ou o número dele');
+  // O número do link é um placeId: converte. Se não for um place, pode já ser o universeId.
+  try {
+    const r = await fetch(`https://apis.roblox.com/universes/v1/places/${id}/universe`);
+    if (r.ok) {
+      const d = await r.json();
+      if (d?.universeId) return String(d.universeId);
+    }
+  } catch {}
+  if (fromUrl) throw new Error('não achei esse jogo no Roblox (o link está certo?)');
+  return id;
+}
+
 // Baixa o ícone 512x512 pela API pública de thumbnails do Roblox e guarda localmente (sem hotlink).
 export async function fetchRobloxIcon(slug, universeId) {
   const id = String(universeId).replace(/\D/g, '');
