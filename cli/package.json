@@ -1,6 +1,6 @@
 {
   "name": "modux-cli",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Baixa features da Modux Library para a pasta src do projeto.",
   "type": "module",
   "bin": { "modux": "modux.mjs" },

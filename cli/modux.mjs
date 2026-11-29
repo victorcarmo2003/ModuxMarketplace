@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const CONFIG = path.join(os.homedir(), '.modux.json');
 const LOCK = 'modux.lock.json';
 const DOC_FILES = new Set(['feature.json', 'lib.json', 'README.md', 'LIBRARY.md']);
@@ -18,7 +18,13 @@ const c = process.stdout.isTTY && !process.env.NO_COLOR
   ? { dim: (s) => `\x1b[2m${s}\x1b[0m`, green: (s) => `\x1b[32m${s}\x1b[0m`, yellow: (s) => `\x1b[33m${s}\x1b[0m`, red: (s) => `\x1b[31m${s}\x1b[0m`, bold: (s) => `\x1b[1m${s}\x1b[0m` }
   : { dim: String, green: String, yellow: String, red: String, bold: String };
 
-function die(msg) { console.error(c.red('erro: ') + msg); process.exit(1); }
+// Dentro da TUI um erro não pode matar o processo (o terminal ficaria em modo raw): vira exceção.
+let TUI_ACTIVE = false;
+function die(msg) {
+  if (TUI_ACTIVE) throw new Error(msg);
+  console.error(c.red('erro: ') + msg);
+  process.exit(1);
+}
 
 function parseArgs(argv) {
   const args = []; const flags = {};
@@ -327,7 +333,524 @@ function pruneEmpty(dir) {
   if (!fs.readdirSync(dir).length) fs.rmdirSync(dir);
 }
 
+// =====================================================================================
+// TUI: `modux` sem argumentos abre uma interface interativa (abas, busca ao vivo,
+// detalhe, instalar com deps/wally, atualizar/remover). ANSI puro, sem dependências.
+// =====================================================================================
+const A = { fg: (n) => `\x1b[38;5;${n}m`, bg: (n) => `\x1b[48;5;${n}m`, reset: '\x1b[0m', bold: '\x1b[1m', nobold: '\x1b[22m' };
+const K = { accent: 191, text: 253, muted: 247, faint: 243, line: 238, sel: 236, bar: 235, warn: 221, info: 117, danger: 210, ok: 150 };
+const paint = (n, s) => `${A.fg(n)}${s}${A.fg(K.text)}`;
+const bold = (s) => `${A.bold}${s}${A.nobold}`;
+const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
+const visLen = (s) => [...String(s).replace(ANSI, '')].length;
+const clean = (s) => String(s ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+const tnorm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const REUSE_PT = { generic: 'genérico', adaptable: 'adaptável', 'game-specific': 'específico' };
+
+// Corta/preenche para exatamente w colunas visíveis, preservando códigos ANSI.
+function fit(s, w) {
+  s = String(s ?? '');
+  if (w <= 0) return '';
+  const len = visLen(s);
+  if (len <= w) return s + ' '.repeat(w - len);
+  let out = ''; let vis = 0; let i = 0;
+  while (i < s.length && vis < w - 1) {
+    if (s[i] === '\x1b') {
+      const m = /^\x1b\[[0-9;?]*[A-Za-z]/.exec(s.slice(i));
+      if (m) { out += m[0]; i += m[0].length; continue; }
+    }
+    const ch = String.fromCodePoint(s.codePointAt(i));
+    out += ch; i += ch.length; vis++;
+  }
+  return `${out}…`;
+}
+function wrap(text, w) {
+  const words = clean(text).split(' ');
+  const lines = []; let cur = '';
+  for (const word of words) {
+    if (!cur) cur = word;
+    else if (visLen(cur) + 1 + visLen(word) <= w) cur += ` ${word}`;
+    else { lines.push(cur); cur = word; }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+const dots = (q) => paint(K.accent, '●'.repeat(Math.max(0, Math.min(5, q || 0)))) + paint(K.line, '●'.repeat(5 - Math.max(0, Math.min(5, q || 0))));
+const keyHint = (pairs) => pairs.map(([k, l]) => `${paint(K.accent, k)} ${paint(K.muted, l)}`).join(paint(K.line, '  ·  '));
+
+const S = {
+  tab: 0, q: '', typing: false, game: null,
+  items: [], games: [], results: [], sel: [0, 0, 0], top: [0, 0, 0],
+  modal: null, login: null, flash: '', flashT: null, who: '', root: null, lock: {}, loading: true,
+};
+const TABS = ['Buscar', 'Jogos', 'Instalados'];
+const gameName = (slug) => S.games.find((g) => g.slug === slug)?.name || slug;
+const installed = () => Object.entries(S.lock).map(([key, e]) => ({ key, ...e }));
+const listOf = (t = S.tab) => (t === 0 ? S.results : t === 1 ? S.games : installed());
+const itemById = (id) => S.items.find((i) => i.id === id);
+function current() {
+  const l = listOf();
+  const x = l[S.sel[S.tab]];
+  if (!x) return null;
+  return S.tab === 2 ? itemById(x.id) || null : S.tab === 0 ? x : null;
+}
+function flash(msg) {
+  S.flash = msg; clearTimeout(S.flashT);
+  S.flashT = setTimeout(() => { S.flash = ''; draw(); }, 3500);
+}
+
+function tuiFilter() {
+  const terms = tnorm(S.q).split(/\s+/).filter(Boolean);
+  let list = S.items;
+  if (S.game) list = list.filter((i) => (i.games || []).includes(S.game));
+  const scored = [];
+  for (const i of list) {
+    const name = tnorm(i.name); const variant = tnorm(i.variant);
+    i._hay ||= tnorm([i.name, i.variant, i.category, i.project, ...(i.games || []), ...(i.tags || []), i.summary, ...(i.publicApi || [])].join(' '));
+    let score = 0; let ok = true;
+    for (const t of terms) {
+      if (name === t) score += 14; else if (name.startsWith(t)) score += 10; else if (name.includes(t)) score += 6;
+      else if (variant.includes(t)) score += 4; else if (i._hay.includes(t)) score += 1; else { ok = false; break; }
+    }
+    if (ok) scored.push([score + (i.recommended ? 0.5 : 0) + (i.quality || 0) * 0.05, i]);
+  }
+  S.results = terms.length
+    ? scored.sort((a, b) => b[0] - a[0]).map((x) => x[1])
+    : scored.map((x) => x[1]).sort((a, b) => a.name.localeCompare(b.name) || (b.recommended ? 1 : 0) - (a.recommended ? 1 : 0) || a.variant.localeCompare(b.variant));
+  S.sel[0] = Math.min(S.sel[0], Math.max(0, S.results.length - 1));
+}
+
+async function tuiLoad() {
+  S.loading = true; draw();
+  try {
+    const [items, games, me] = await Promise.all([
+      send('GET', '/api/items'), send('GET', '/api/games').catch(() => []), send('GET', '/api/whoami').catch(() => null),
+    ]);
+    S.items = items; S.games = games;
+    S.who = me ? (me.type === 'guest' ? 'convidado' : me.name) + (me.scope === 'write' ? ' · escrita' : '') : '';
+    S.loading = false; tuiFilter();
+  } catch (e) {
+    S.loading = false;
+    S.login = { fields: [loadConfig().url || 'https://moduxmarketplace.vercel.app', ''], focus: 1, err: e.message };
+  }
+  draw();
+}
+
+// ---------- desenho ----------
+function itemRows(i, selected, w) {
+  const bg = selected ? A.bg(K.sel) : '';
+  const bar = selected ? paint(K.accent, '▌') : ' ';
+  const right = `${i.kind !== 'feature' ? paint(K.info, i.kind === 'lib' ? 'lib ' : 'fw ') : ''}${dots(i.quality)} `;
+  const left = `${bar} ${bold(i.name)}${paint(K.faint, '/')}${paint(selected ? K.text : K.muted, i.variant)}${i.recommended ? paint(K.warn, ' ★') : ''}${i.visibility === 'private' ? paint(K.danger, ' privado') : ''}`;
+  const l1 = fit(left, w - visLen(right)) + right;
+  const l2 = `${selected ? paint(K.accent, '▌') : ' '}   ${paint(selected ? K.muted : K.faint, clean(i.summary) || 'sem descrição')}`;
+  return [bg + fit(l1, w) + A.reset, bg + fit(l2, w) + A.reset];
+}
+function gameRows(g, selected, w) {
+  const bg = selected ? A.bg(K.sel) : '';
+  const bar = selected ? paint(K.accent, '▌') : ' ';
+  return [
+    bg + fit(`${bar} ${bold(g.name)}${S.game === g.slug ? paint(K.accent, '  ● filtro ativo') : ''}`, w) + A.reset,
+    bg + fit(`${selected ? paint(K.accent, '▌') : ' '}   ${paint(K.faint, `${g.features} features · ${g.variants} variantes${g.universeId ? '' : ' · sem universeId'}`)}`, w) + A.reset,
+  ];
+}
+function lockRows(e, selected, w) {
+  const bg = selected ? A.bg(K.sel) : '';
+  const bar = selected ? paint(K.accent, '▌') : ' ';
+  const it = itemById(e.id);
+  const outdated = it && it.version > e.version;
+  return [
+    bg + fit(`${bar} ${bold(e.ref)}  ${paint(K.muted, `v${e.version}`)}${outdated ? paint(K.warn, `  → v${it.version} disponível`) : ''}`, w) + A.reset,
+    bg + fit(`${selected ? paint(K.accent, '▌') : ' '}   ${paint(K.faint, `${e.path} · ${e.files.length} ${e.files.length === 1 ? "arquivo" : "arquivos"}`)}`, w) + A.reset,
+  ];
+}
+
+function detailLines(i, w) {
+  const L = [];
+  const head = (t) => { L.push(''); L.push(paint(K.faint, bold(t))); };
+  const chip = (t, col = K.muted) => paint(K.line, '[') + paint(col, t) + paint(K.line, ']');
+  L.push(bold(paint(K.accent, i.name)) + paint(K.muted, ` / ${i.variant}`) + (i.recommended ? paint(K.warn, '   ★ recomendada') : ''));
+  L.push([chip(i.kind, i.kind === 'feature' ? K.muted : K.info), chip(i.category), chip(REUSE_PT[i.reusability] || i.reusability),
+    chip(`q${i.quality || 0}`, K.accent), chip((i.sides || []).join('·') || '—'), chip(`v${i.version}`), chip(`${i.lines} linhas`),
+    i.visibility === 'private' ? chip('privado', K.danger) : ''].filter(Boolean).join(' '));
+  L.push('');
+  for (const ln of wrap(i.summary || 'Sem descrição.', w)) L.push(ln);
+  if (i.reason) { L.push(''); for (const ln of wrap(`★ ${i.reason}`, w)) L.push(paint(K.faint, ln)); }
+  const e = S.lock[`${i.kind}:${i.name}`];
+  if (e) { L.push(''); L.push(paint(K.ok, `✓ instalado ${e.ref} v${e.version} em ${e.path}`)); }
+  if ((i.games || []).length) {
+    head('JOGOS');
+    for (const ln of wrap(i.games.map((g, n) => (n === 0 ? `${gameName(g)} (origem)` : gameName(g))).join(', '), w)) L.push(paint(K.info, ln));
+  }
+  const d = i.deps || {};
+  if ((d.features || []).length || (d.libs || []).length || (d.packages || []).length) {
+    head('DEPENDE DE');
+    if (d.features?.length) for (const ln of wrap(`features  ${d.features.join(', ')}`, w)) L.push(ln);
+    if (d.libs?.length) for (const ln of wrap(`libs      ${d.libs.join(', ')}`, w)) L.push(ln);
+    if (d.packages?.length) for (const ln of wrap(`packages  ${d.packages.map((p) => String(p).split(/[\s(]/)[0]).join(', ')}`, w)) L.push(paint(K.muted, ln));
+  }
+  if ((i.publicApi || []).length) {
+    head('API PÚBLICA');
+    for (const a of i.publicApi.slice(0, 8)) L.push(paint(K.muted, '› ') + fit(clean(a), w - 2).trimEnd());
+    if (i.publicApi.length > 8) L.push(paint(K.faint, `+${i.publicApi.length - 8}…`));
+  }
+  return L;
+}
+
+function gameDetail(g, w) {
+  const items = S.items.filter((i) => (i.games || []).includes(g.slug));
+  const L = [bold(paint(K.accent, g.name)), paint(K.muted, `${g.features} features · ${g.variants} variantes · ${g.origin} originais`), ''];
+  const byCat = {};
+  for (const i of items) (byCat[i.category] ||= new Set()).add(i.name);
+  for (const [cat, names] of Object.entries(byCat).sort((a, b) => b[1].size - a[1].size)) {
+    L.push(paint(K.faint, bold(cat.toUpperCase())) + paint(K.line, ` ${names.size}`));
+    for (const ln of wrap([...names].sort().join(', '), w)) L.push(ln);
+    L.push('');
+  }
+  return L;
+}
+
+function frame() {
+  const W = Math.max(40, process.stdout.columns || 100);
+  const H = Math.max(14, process.stdout.rows || 30);
+  const rows = [];
+  // Cabeçalho
+  const cfg = loadConfig();
+  let host = '';
+  try { host = new URL(cfg.url).host; } catch {}
+  const brand = `${A.bg(K.bar)} ${paint(K.accent, bold('◆ modux'))}${paint(K.muted, '  library')}`;
+  const info = paint(K.faint, `${host}${S.who ? `  ·  ${S.who}` : ''}  ·  ${path.basename(S.root || '')} `);
+  rows.push(A.bg(K.bar) + fit(brand, W - visLen(info)) + info + A.reset);
+  // Abas
+  const counts = [S.results.length, S.games.length, installed().length];
+  const tabs = TABS.map((t, n) => (n === S.tab ? paint(K.accent, bold(`${t} ${counts[n]}`)) : paint(K.muted, `${t} ${paint(K.faint, counts[n])}`))).join('     ');
+  rows.push(fit(`  ${tabs}`, W));
+  // Underline da aba ativa
+  let off = 2;
+  for (let n = 0; n < S.tab; n++) off += visLen(`${TABS[n]} ${counts[n]}`) + 5;
+  rows.push(fit(' '.repeat(off) + paint(K.accent, '▔'.repeat(visLen(`${TABS[S.tab]} ${counts[S.tab]}`))), W));
+  // Busca
+  const filt = S.game ? paint(K.info, `jogo: ${gameName(S.game)}`) + paint(K.faint, '  esc limpa  ') : '';
+  const prompt = S.typing ? paint(K.accent, '›') : paint(K.faint, '›');
+  const qtext = S.q ? S.q : paint(K.faint, S.tab === 0 ? 'digite para buscar features, APIs, jogos…' : '');
+  const cursor = S.typing ? paint(K.accent, '▏') : '';
+  rows.push(fit(` ${prompt} ${qtext}${cursor}`, W - visLen(filt)) + filt);
+  rows.push(paint(K.line, '─'.repeat(W)));
+
+  const body = H - rows.length - 2;
+  const two = W >= 92;
+  const LW = two ? Math.max(40, Math.min(70, Math.floor(W * 0.46))) : W;
+  const RW = two ? W - LW - 1 : 0;
+  const left = []; const right = [];
+
+  if (S.loading) left.push(paint(K.muted, '  carregando catálogo…'));
+  else {
+    const list = listOf();
+    const per = 2; const vis = Math.max(1, Math.floor(body / per));
+    const sel = S.sel[S.tab];
+    if (sel < S.top[S.tab]) S.top[S.tab] = sel;
+    if (sel >= S.top[S.tab] + vis) S.top[S.tab] = sel - vis + 1;
+    const top = S.top[S.tab];
+    if (!list.length) {
+      left.push('');
+      left.push(paint(K.muted, S.tab === 2 ? '  nada instalado neste projeto ainda' : '  nada encontrado'));
+      if (S.tab === 2) left.push(paint(K.faint, '  abra Buscar e aperte enter numa feature'));
+    }
+    for (let n = top; n < Math.min(list.length, top + vis); n++) {
+      const rowsFn = S.tab === 0 ? itemRows : S.tab === 1 ? gameRows : lockRows;
+      left.push(...rowsFn(list[n], n === sel, LW));
+    }
+    if (two) {
+      const it = current();
+      const x = listOf()[S.sel[S.tab]];
+      let L = [];
+      if (S.tab === 1 && x) L = gameDetail(x, RW - 3);
+      else if (it) L = detailLines(it, RW - 3);
+      else if (S.tab === 2 && x) L = [bold(x.ref), paint(K.muted, 'não está mais no catálogo (removido ou privado)')];
+      const actions = S.tab === 0 && it ? keyHint([['⏎', 'instalar'], ['d', '+deps'], ['w', '+deps +wally'], ['o', 'abrir no site']])
+        : S.tab === 1 && x ? keyHint([['⏎', 'filtrar busca por este jogo']])
+          : S.tab === 2 && x ? keyHint([['u', 'atualizar'], ['x', 'remover'], ['o', 'abrir no site']]) : '';
+      const room = body - (actions ? 2 : 0);
+      for (const ln of L.slice(0, room)) right.push(` ${ln}`);
+      while (right.length < room) right.push('');
+      if (actions) { right.push(''); right.push(` ${actions}`); }
+    }
+  }
+  for (let n = 0; n < body; n++) {
+    const l = fit(left[n] ?? '', LW);
+    rows.push(two ? `${l}${paint(K.line, '│')}${fit(right[n] ?? '', RW)}` : l);
+  }
+  rows.push(paint(K.line, '─'.repeat(W)));
+  const hints = S.flash ? S.flash
+    : S.typing ? keyHint([['digite', 'filtra'], ['↑↓', 'navegar'], ['⏎/esc', 'sair da busca']])
+      : S.tab === 0 ? keyHint([['/', 'buscar'], ['↑↓', 'navegar'], ['⏎', 'instalar'], ['d', '+deps'], ['tab', 'abas'], ['r', 'recarregar'], ['?', 'ajuda'], ['q', 'sair']])
+        : S.tab === 1 ? keyHint([['↑↓', 'navegar'], ['⏎', 'ver features'], ['tab', 'abas'], ['?', 'ajuda'], ['q', 'sair']])
+          : keyHint([['u', 'atualizar'], ['U', 'atualizar tudo'], ['x', 'remover'], ['tab', 'abas'], ['q', 'sair']]);
+  rows.push(fit(` ${hints}`, W));
+
+  if (S.login) return overlay(rows, W, H, loginBox(W));
+  if (S.modal) return overlay(rows, W, H, modalBox(W, H));
+  return rows;
+}
+
+function box(title, lines, w, footer) {
+  const inner = w - 4;
+  const top = paint(K.line, '╭─ ') + bold(paint(K.accent, title)) + paint(K.line, ` ${'─'.repeat(Math.max(0, w - visLen(title) - 5))}╮`);
+  const out = [top];
+  for (const ln of lines) out.push(paint(K.line, '│ ') + fit(ln, inner) + paint(K.line, ' │'));
+  if (footer) { out.push(paint(K.line, '│ ') + fit('', inner) + paint(K.line, ' │')); out.push(paint(K.line, '│ ') + fit(footer, inner) + paint(K.line, ' │')); }
+  out.push(paint(K.line, `╰${'─'.repeat(w - 2)}╯`));
+  return out;
+}
+function overlay(rows, W, H, b) {
+  const y0 = Math.max(1, Math.floor((H - b.length) / 2));
+  const x0 = Math.max(0, Math.floor((W - visLen(b[0])) / 2));
+  for (let n = 0; n < b.length && y0 + n < rows.length; n++) rows[y0 + n] = fit(' '.repeat(x0) + b[n], W);
+  return rows;
+}
+function modalBox(W, H) {
+  const m = S.modal; const w = Math.min(W - 4, 84);
+  const maxLines = Math.max(3, H - 10);
+  const lines = m.lines.length > maxLines ? [paint(K.faint, `… ${m.lines.length - maxLines} linhas acima`), ...m.lines.slice(-maxLines + 1)] : m.lines;
+  const footer = m.footer || (m.done ? keyHint([['qualquer tecla', 'fechar']]) : paint(K.muted, 'trabalhando…'));
+  return box(m.title, lines.length ? lines : [''], w, footer);
+}
+function loginBox(W) {
+  const lg = S.login; const w = Math.min(W - 4, 72);
+  const field = (label, val, n, mask) => {
+    const on = lg.focus === n;
+    const v = mask && val ? '•'.repeat(val.length) : val;
+    return [paint(on ? K.accent : K.muted, label), `${on ? paint(K.accent, '› ') : '  '}${v || paint(K.faint, n === 1 ? 'XXXX-XXXX ou mx_… (API key)' : '')}${on ? paint(K.accent, '▏') : ''}`, ''];
+  };
+  const lines = [
+    paint(K.muted, 'Conecte na Modux Library. Convidado: senha da semana.'), paint(K.muted, 'Para push/edit use uma API key de escrita.'), '',
+    ...field('Servidor', lg.fields[0], 0), ...field('Senha da semana ou API key', lg.fields[1], 1, true),
+    lg.err ? paint(K.danger, lg.err) : '',
+  ];
+  return box('Entrar', lines, w, keyHint([['tab', 'trocar campo'], ['⏎', 'entrar'], ['esc', 'sair']]));
+}
+
+let lastFrame = '';
+function draw() {
+  if (!TUI_ACTIVE || SNAPSHOT) return;
+  const out = `\x1b[H${frame().map((r) => `${r}${A.reset}\x1b[K`).join('\r\n')}`;
+  if (out !== lastFrame) { process.stdout.write(out); lastFrame = out; }
+}
+
+// ---------- ações ----------
+function capture(title) {
+  S.modal = { title, lines: [], done: false };
+  const orig = [console.log, console.error];
+  console.log = (...a) => { for (const ln of a.join(' ').split('\n')) S.modal.lines.push(ln); draw(); };
+  console.error = console.log;
+  return () => { [console.log, console.error] = orig; S.modal.done = true; draw(); };
+}
+async function tuiInstall(i, { deps = false, wally = false, force = false } = {}) {
+  const ref = `${i.kind}:${i.name}/${i.variant}`;
+  const end = capture(`Instalando ${i.name}/${i.variant}${deps ? ' + deps' : ''}${wally ? ' + wally' : ''}`);
+  wallyAdded = 0;
+  try {
+    S.lock = readLock(S.root);
+    await install(ref, { deps, wally, force }, S.root, S.lock);
+    writeLock(S.root, S.lock);
+    if (wallyAdded) console.log(paint(K.muted, `wally.toml atualizado (${wallyAdded}). Rode: wally install`));
+    const skipped = S.modal.lines.some((l) => l.includes('pulado'));
+    console.log('');
+    console.log(skipped ? paint(K.warn, 'algo foi pulado porque a pasta já existe') : paint(K.ok, '✓ pronto'));
+    if (skipped) S.modal.footer = keyHint([['f', 'sobrescrever'], ['qualquer tecla', 'fechar']]), S.modal.retry = () => tuiInstall(i, { deps, wally, force: true });
+  } catch (e) {
+    console.log(paint(K.danger, `erro: ${e.message}`));
+  } finally { end(); }
+}
+async function tuiUpdate(entries) {
+  const end = capture(entries.length > 1 ? `Atualizando ${entries.length} itens` : `Atualizando ${entries[0].ref}`);
+  try {
+    S.lock = readLock(S.root);
+    for (const e of entries) {
+      try { await install(`${e.key.split(':')[0]}:${e.ref}`, {}, S.root, S.lock); } catch (err) { console.log(paint(K.danger, `falhou ${e.ref}: ${err.message}`)); }
+    }
+    writeLock(S.root, S.lock);
+    console.log(''); console.log(paint(K.ok, '✓ pronto'));
+  } finally { end(); }
+}
+function tuiRemove(e) {
+  S.modal = {
+    title: `Remover ${e.ref}?`, done: true,
+    lines: [`Apaga ${e.files.length} arquivos em ${e.path} e tira do ${LOCK}.`, paint(K.faint, 'Os arquivos no servidor não são afetados.')],
+    footer: keyHint([['y', 'remover'], ['n/esc', 'cancelar']]),
+    confirm: () => {
+      for (const f of e.files) fs.rmSync(path.join(S.root, e.path, f), { force: true });
+      pruneEmpty(path.join(S.root, e.path));
+      delete S.lock[e.key]; writeLock(S.root, S.lock);
+      S.sel[2] = Math.max(0, S.sel[2] - 1);
+      flash(paint(K.ok, `✓ removido ${e.ref}`));
+    },
+  };
+}
+function openUrl(u) {
+  const cmd = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', u]] : process.platform === 'darwin' ? ['open', [u]] : ['xdg-open', [u]];
+  import('node:child_process').then(({ spawn }) => spawn(cmd[0], cmd[1], { stdio: 'ignore', detached: true }).unref()).catch(() => {});
+  flash(paint(K.muted, `abrindo ${u}`));
+}
+function helpModal() {
+  S.modal = {
+    title: 'Atalhos', done: true,
+    lines: [
+      keyHint([['/ ou digite', 'buscar'], ['esc', 'sair da busca / limpar filtro de jogo']]),
+      keyHint([['↑↓ j k', 'navegar'], ['pgup pgdn', 'página'], ['home end', 'início/fim']]),
+      keyHint([['tab / 1 2 3', 'trocar aba'], ['r', 'recarregar catálogo']]),
+      '',
+      paint(K.faint, bold('BUSCAR')),
+      keyHint([['⏎', 'instalar em src/'], ['d', 'com dependências'], ['w', 'deps + wally.toml'], ['o', 'abrir no site']]),
+      paint(K.faint, bold('JOGOS')),
+      keyHint([['⏎', 'filtrar a busca pelo jogo']]),
+      paint(K.faint, bold('INSTALADOS')),
+      keyHint([['u', 'atualizar'], ['U', 'atualizar tudo'], ['x', 'remover']]),
+      '',
+      paint(K.muted, `Projeto: ${S.root}`),
+      paint(K.muted, `Comandos de linha continuam: modux help`),
+    ],
+  };
+}
+
+// ---------- teclado ----------
+const HOTKEYS = new Set(['q', 'd', 'w', 'o', 'u', 'U', 'x', 'r', 'j', 'k', '?', '1', '2', '3', '/']);
+function move(delta) {
+  const n = listOf().length;
+  S.sel[S.tab] = Math.max(0, Math.min(n - 1, S.sel[S.tab] + delta));
+}
+async function loginKey(str, key) {
+  const lg = S.login;
+  if (key.name === 'escape') return tuiExit();
+  if (key.name === 'tab' || key.name === 'up' || key.name === 'down') { lg.focus = 1 - lg.focus; return draw(); }
+  if (key.name === 'backspace') { lg.fields[lg.focus] = lg.fields[lg.focus].slice(0, -1); return draw(); }
+  if (key.name === 'return') {
+    const url = lg.fields[0].trim().replace(/\/$/, ''); const secret = lg.fields[1].trim();
+    if (!url || !secret) { lg.err = 'preencha servidor e senha/key'; return draw(); }
+    lg.err = 'conectando…'; draw();
+    try {
+      const cfg = { url };
+      if (/^mx_/.test(secret)) cfg.key = secret;
+      else {
+        const r = await fetch(`${url}/api/guest`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: secret }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || `falhou (${r.status})`);
+        cfg.guest = d.token; cfg.guestExpires = d.expires;
+      }
+      fs.writeFileSync(CONFIG, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+      S.login = null; await tuiLoad();
+      if (!S.login) flash(paint(K.ok, '✓ conectado'));
+    } catch (e) { lg.err = e.message; draw(); }
+    return;
+  }
+  if (str && !key.ctrl && !key.meta && /^[^\x00-\x1f\x7f]+$/.test(str)) { lg.fields[lg.focus] += str; draw(); }
+}
+async function onKey(str, key = {}) {
+  if (key.ctrl && key.name === 'c') return tuiExit();
+  if (S.login) return loginKey(str, key);
+  if (S.modal) {
+    const m = S.modal;
+    if (!m.done) return;
+    if (m.confirm) { if (str === 'y' || str === 's') { S.modal = null; m.confirm(); } else if (str === 'n' || key.name === 'escape') S.modal = null; return draw(); }
+    S.modal = null;
+    if (str === 'f' && m.retry) return m.retry();
+    return draw();
+  }
+  if (S.typing) {
+    if (key.name === 'escape' || key.name === 'return') S.typing = false;
+    else if (key.name === 'backspace') { S.q = S.q.slice(0, -1); tuiFilter(); }
+    else if (key.name === 'up') move(-1);
+    else if (key.name === 'down') move(1);
+    else if (str && !key.ctrl && !key.meta && /^[^\x00-\x1f\x7f]+$/.test(str)) { S.q += str; S.sel[0] = 0; S.top[0] = 0; tuiFilter(); }
+    return draw();
+  }
+  const page = Math.max(1, Math.floor(((process.stdout.rows || 30) - 7) / 2) - 1);
+  switch (key.name) {
+    case 'up': move(-1); break;
+    case 'down': move(1); break;
+    case 'pageup': move(-page); break;
+    case 'pagedown': move(page); break;
+    case 'home': S.sel[S.tab] = 0; break;
+    case 'end': S.sel[S.tab] = Math.max(0, listOf().length - 1); break;
+    case 'tab': S.tab = (S.tab + (key.shift ? 2 : 1)) % 3; break;
+    case 'escape':
+      if (S.game) { S.game = null; tuiFilter(); } else if (S.q) { S.q = ''; tuiFilter(); }
+      break;
+    case 'return': {
+      if (S.tab === 0) { const it = current(); if (it) return tuiInstall(it); }
+      if (S.tab === 1) { const g = S.games[S.sel[1]]; if (g) { S.game = g.slug; S.tab = 0; S.sel[0] = 0; S.top[0] = 0; tuiFilter(); } }
+      if (S.tab === 2) { const it = current(); if (it) { S.tab = 0; S.q = it.name; tuiFilter(); S.sel[0] = Math.max(0, S.results.findIndex((x) => x.id === it.id)); } }
+      break;
+    }
+    default: {
+      const it = current(); const e = installed()[S.sel[2]];
+      if (str === 'q') return tuiExit();
+      if (str === 'j') move(1);
+      else if (str === 'k') move(-1);
+      else if (str === '1' || str === '2' || str === '3') S.tab = Number(str) - 1;
+      else if (str === '/') { S.tab = 0; S.typing = true; }
+      else if (str === '?') helpModal();
+      else if (str === 'r') { await tuiLoad(); flash(paint(K.ok, '✓ catálogo recarregado')); }
+      else if (str === 'd' && S.tab === 0 && it) return tuiInstall(it, { deps: true });
+      else if (str === 'w' && S.tab === 0 && it) return tuiInstall(it, { deps: true, wally: true });
+      else if (str === 'o' && it) openUrl(`${loadConfig().url}/#/item/${it.id}`);
+      else if (str === 'u' && S.tab === 2 && e) return tuiUpdate([e]);
+      else if (str === 'U' && S.tab === 2 && installed().length) return tuiUpdate(installed());
+      else if (str === 'x' && S.tab === 2 && e) tuiRemove(e);
+      else if (S.tab === 0 && str && !HOTKEYS.has(str) && /^[^\x00-\x1f\x7f]$/.test(str)) { S.typing = true; S.q += str; S.sel[0] = 0; S.top[0] = 0; tuiFilter(); }
+    }
+  }
+  draw();
+}
+
+function tuiExit(code = 0) {
+  TUI_ACTIVE = false;
+  process.stdout.write('\x1b[?25h\x1b[?1049l');
+  try { process.stdin.setRawMode(false); } catch {}
+  process.exit(code);
+}
+
+// Teste sem terminal: MODUX_TUI_SNAPSHOT="120x34" MODUX_TUI_KEYS="down,down,s:d,tab" modux ui
+// simula as teclas e imprime o último quadro (usado no desenvolvimento).
+async function tuiSnapshot() {
+  const [w, h] = String(process.env.MODUX_TUI_SNAPSHOT).split('x').map(Number);
+  Object.defineProperty(process.stdout, 'columns', { value: w || 120 });
+  Object.defineProperty(process.stdout, 'rows', { value: h || 34 });
+  TUI_ACTIVE = true; SNAPSHOT = true;
+  S.root = projectRoot(); S.lock = readLock(S.root);
+  if (!loadConfig().url) S.login = { fields: ['https://moduxmarketplace.vercel.app', ''], focus: 1, err: '' }; else await tuiLoad();
+  for (const k of String(process.env.MODUX_TUI_KEYS || '').split(',').filter(Boolean)) {
+    if (k.startsWith('s:')) await onKey(k.slice(2), { name: k.slice(2) });
+    else if (k.startsWith('t:')) for (const ch of k.slice(2)) await onKey(ch, { name: ch });
+    else await onKey(undefined, { name: k, shift: false });
+  }
+  TUI_ACTIVE = false;
+  process.stdout.write(`${frame().map((r) => r + A.reset).join('\n')}\n`);
+  process.exit(0);
+}
+let SNAPSHOT = false;
+
+async function runTui() {
+  if (process.env.MODUX_TUI_SNAPSHOT) return tuiSnapshot();
+  if (!process.stdin.isTTY || !process.stdout.isTTY) { console.log(HELP); return; }
+  TUI_ACTIVE = true;
+  S.root = projectRoot();
+  S.lock = readLock(S.root);
+  const { emitKeypressEvents } = await import('node:readline');
+  emitKeypressEvents(process.stdin);
+  process.stdin.setRawMode(true);
+  process.stdout.write('\x1b[?1049h\x1b[?25l\x1b[2J');
+  process.on('exit', () => { if (TUI_ACTIVE) process.stdout.write('\x1b[?25h\x1b[?1049l'); });
+  process.on('uncaughtException', (e) => { tuiExit(); console.error(e); });
+  process.stdout.on('resize', () => { lastFrame = ''; process.stdout.write('\x1b[2J'); draw(); });
+  process.stdin.on('keypress', (str, key) => { onKey(str, key).catch((e) => { S.modal = { title: 'Erro', lines: [paint(K.danger, e.message)], done: true }; draw(); }); });
+  if (!loadConfig().url) { S.loading = false; S.login = { fields: ['https://moduxmarketplace.vercel.app', ''], focus: 1, err: '' }; draw(); }
+  else await tuiLoad();
+}
+
 const HELP = `${c.bold('modux')} ${VERSION} — Modux Library CLI
+
+  modux                            abre a interface interativa (busca, jogos, instalar, atualizar)
 
   modux login <url> --guest <senha> convidado: senha da semana (vale 7 dias, só leitura)
   modux login <url> <api-key>      com API key (de escrita para push/edit/delete)
@@ -472,6 +995,7 @@ async function main() {
       break;
     }
     case '--version': case '-V': console.log(VERSION); break;
+    case undefined: case 'ui': await runTui(); break;
     default: console.log(HELP);
   }
 }
