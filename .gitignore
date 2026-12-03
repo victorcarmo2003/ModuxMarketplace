@@ -2,3 +2,13 @@ node_modules/
 data/
 .env
 *.log
+__pycache__/
+.venv/
+venv/
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+.ROBLOSECURITY*
+*cookie*
